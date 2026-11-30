@@ -282,8 +282,11 @@ function shortAddress(address) { return address ? `${address.slice(0, 6)}…${ad
 function savedRole() {
   try { return localStorage.getItem(ROLE_STORAGE_KEY); } catch { return null; }  // 저장소를 쓸 수 없으면 기본 역할
 }
+function demoMode() { return LOGIN && Boolean(IPLoanChain.config?.()?.demo); }
 function chooseRole() {
   const held = heldRoles();
+  // 시험 모드에서는 로그인한 지갑의 역할이 곧 현재 역할이다
+  if (demoMode()) { currentRole = CHAIN_ROLES[session()?.role] || null; return; }
   currentRole = held.includes(savedRole()) ? savedRole() : held[0] || null;
 }
 
@@ -317,9 +320,15 @@ function applyRole() {
   fillBorrowerInfo();
 }
 
-function setRole(key) {
+async function setRole(key) {
   if (applicationSubmitting || chainOperationBusy) return showToast('현재 지갑 작업 완료 후 역할을 전환해 주세요');
   if (!heldRoles().includes(key)) return showToast('이 지갑에 등록되지 않은 역할입니다');
+  if (demoMode()) {
+    // 시험 모드: 역할을 바꾸면 그 역할의 지갑으로 다시 들어간다
+    try { await IPLoanChain.login({ role: Object.keys(CHAIN_ROLES).find(role => CHAIN_ROLES[role] === key) }); }
+    catch (error) { return showToast(error.message); }
+    evalInitDone = reviewInitDone = false;
+  }
   currentRole = key;
   try { localStorage.setItem(ROLE_STORAGE_KEY, key); } catch (err) { /* 무시 */ }
   applyRole();

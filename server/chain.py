@@ -49,6 +49,10 @@ def role_members(manager, role, block="latest"):
     count = manager.functions.getRoleMemberCount(role_id).call(block_identifier=block)
     return [manager.functions.getRoleMember(role_id, i).call(block_identifier=block) for i in range(count)]
 
+def zero_gas_price():
+    return CHAIN_ID == 7601 and os.environ.get("IPLOAN_ZERO_GAS_PRICE", "").lower() in {"1", "true"}
+
+
 def config():
     network_name, currency = {31337: ("Local MVP", "ETH"), 11155111: ("Sepolia", "ETH"),
                               7601: ("Mustsem", "MST")}.get(CHAIN_ID, (f"Chain {CHAIN_ID}", "ETH"))
@@ -56,7 +60,7 @@ def config():
               "networkName": network_name, "currency": currency}
     if CHAIN_ID == 11155111:
         result["explorerUrl"] = "https://sepolia.etherscan.io"
-    result["zeroGasPrice"] = CHAIN_ID == 7601 and os.environ.get("IPLOAN_ZERO_GAS_PRICE", "").lower() in {"1", "true"}
+    result["zeroGasPrice"] = zero_gas_price()
     if not MANAGER_ADDRESS:
         return result
     w3, manager = _manager()
