@@ -45,9 +45,30 @@ server/.venv/bin/python server/app.py
 | IPLOAN_IPFS_GATEWAY | https://rwa-gw.mustree.kr/ipfs/ |
 | IPLOAN_MAX_DOCUMENT_BYTES | 20971520 |
 
+## 시험 모드 (MetaMask 없이)
+
+지갑이 없는 사용자가 전 과정을 눌러 볼 수 있게, 로그인과 컨트랙트 거래의 서명만 서버가 대신한다.
+화면이 부르는 API와 체인에 남는 거래(보내는 지갑·메서드·인자)는 지갑 모드와 같다.
+
+server/.env에 아래를 넣고 API를 다시 시작하면 켜진다. IPLOAN_AUTH_MODE 줄을 지우거나 wallet으로 바꾸면 꺼진다.
+
+```bash
+IPLOAN_AUTH_MODE=demo
+IPLOAN_DEMO_KEY_BORROWER=0x...
+IPLOAN_DEMO_KEY_EVALUATOR=0x...
+IPLOAN_DEMO_KEY_BANK=0x...
+```
+
+- 각 키의 지갑은 계약에 그 역할로 등록돼 있고 가스 잔액이 있어야 한다. 평가사·은행 지갑은
+  IPLOAN_ASSIGNMENT_* 로 그 차주에게 배정되는 주소와 같아야 다음 단계로 넘어간다.
+- 켜진 동안 로그인 버튼은 서명 없이 차주 지갑으로 들어가고, 우측 상단 역할 메뉴에서 평가사·은행 지갑으로 바꾼다.
+- 켜진 동안에는 화면을 여는 누구나 세 역할의 거래를 낼 수 있다. 시험 기간에만 켜고, 관리자 지갑의 키는 넣지 않는다.
+- 키는 .env에만 둔다(.gitignore 대상). API 응답에는 주소만 실린다(/api/chain/config의 demoWallets).
+
 ## 연결과 보안 범위
 
 - server/chain.py는 RPC·계약·역할·신청 내용·소유권을 읽고 확인한다. 서명 키·자동 tx 없음.
+  서버가 거래에 서명하는 것은 아래 시험 모드를 켰을 때의 server/demo_mode.py뿐이다.
 - /sync는 실제 체인 상태만 반영한다. 클라이언트 tokenId·status·상환금액을 증거로 받아들이지 않는다.
 - 담당자 배정: 평가사는 신청 접수 시, 은행·여신심사역은 70% 기준을 통과하는 평가보고서 준비 시 체인의 역할 보유자 중에서 고른다.
   클라이언트가 보낸 담당자 주소는 쓰지 않으며, 차주 본인과 해당 신청의 평가사는 후보에서 제외한다.
@@ -70,8 +91,8 @@ API 전체와 상태는 [설계 문서](../docs/대출신청-암호화-토큰-�
 
 ```bash
 cd IP-Loan-Demo  # 저장소 루트
-IPLOAN_MANAGER_ADDRESS= server/.venv/bin/python -m unittest server.test_app server.test_patent_integration server.test_participant_assignment -v
-node --test js/app.test.cjs js/chain.test.cjs js/admin.test.cjs
+IPLOAN_MANAGER_ADDRESS= server/.venv/bin/python -m unittest server.test_app server.test_patent_integration server.test_participant_assignment server.test_demo_mode -v
+node --test js/app.test.cjs js/chain.test.cjs js/chain.demo.test.cjs js/admin.test.cjs
 cd blockchain
 npm test
 ```

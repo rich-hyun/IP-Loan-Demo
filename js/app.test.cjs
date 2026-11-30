@@ -445,6 +445,26 @@ test('wallet login opens only the roles the chain grants and logs out back to th
   assert.ok(page.element('view-login').classList.contains('active'));
 });
 
+test('demo mode: sign-in opens the wallet role, and the role menu switches to that role wallet', async () => {
+  const wallets = { borrower: '0x70997970C51812dc3A010C7d01b50e0d17dc79C8', evaluator: '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC',
+    bank: '0x90F79bf6EB2c4f870365E785982E1f101E93b906' };
+  let current = null;
+  const asked = [];
+  const chain = { init: async () => {}, restore: async () => current, session: () => current, config: () => ({ demo: true }),
+    login: async ({ role = null } = {}) => { asked.push(role); const key = role || 'borrower';
+      current = { address: wallets[key], token: 'token', role: key, roles: ['borrower', 'evaluator', 'bank'] }; return current; },
+    logout: async () => { current = null; } };
+  const page = await boot(new Map([['iploan-role', 'lender']]), null, chain);
+  await page.element('loginBtn').listeners.click();
+  assert.equal(page.element('userName').textContent, '0x7099…79C8');
+  assert.equal(page.element('userAvatar').textContent, '차주');  // the signed-in wallet's role, not the saved one
+  assert.equal((page.element('roleOptions').innerHTML.match(/data-role=/g) || []).length, 3);
+  await page.run("setRole('lender')");
+  assert.deepEqual(asked, [null, 'bank']);
+  assert.equal(page.element('userName').textContent, '0x90F7…b906');
+  assert.equal(page.element('userAvatar').textContent, '은행');
+});
+
 test('a restored session resumes without signing again, and a wallet without roles stays on the sign-in view', async () => {
   let current = { address: '0x90F79bf6EB2c4f870365E785982E1f101E93b906', token: 'token', roles: ['bank'] }, logins = 0;
   const chain = { init: async () => {}, restore: async () => current, session: () => current,

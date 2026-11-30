@@ -34,10 +34,11 @@ from eth_account import Account
 from eth_account.messages import encode_defunct
 from web3 import Web3
 if __package__:
-    from . import auth, chain, loan_workflow, patent_pdf, patent_register
+    from . import auth, chain, demo_mode, loan_workflow, patent_pdf, patent_register
 else:
     import auth
     import chain
+    import demo_mode
     import loan_workflow
     import patent_pdf
     import patent_register
@@ -629,7 +630,7 @@ def patch_application(app_id):
 @app.route("/api/chain/config")
 def chain_config():
     try:
-        return jsonify(chain.config())
+        return jsonify({**chain.config(), **demo_mode.public_config()})
     except chain.ChainError as exc:
         return error_response(str(exc), 503, "chain_unavailable")
 
@@ -988,6 +989,7 @@ def request_too_large(_error):
 
 
 loan_workflow.register(sys.modules[__name__])
+demo_mode.register(sys.modules[__name__])
 if __package__:
     from . import token_cards_api
 else:

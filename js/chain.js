@@ -1,9 +1,14 @@
-/* Wallet-only demo flow. No private keys, platform issuer or server signing. */
+/* Wallet-only demo flow. No private keys, platform issuer or server signing — except the server-configured test mode below. */
 globalThis.IPLoanChain = (() => {
   let base, cfg = null, session = null, onSessionChange = null, signingIn = false;
   // One sign-in per wallet: switching MetaMask accounts moves to that wallet's session without signing again.
   const SESSIONS_KEY = 'iploan-sessions';
   let sessions = {};
+  // 시험 모드(서버 설정): MetaMask 없이 역할별 지갑으로 들어가고, 거래는 서버가 그 지갑으로 서명해 보낸다.
+  const DEMO_SESSIONS_KEY = 'iploan-demo-sessions', DEMO_ROLE_KEY = 'iploan-demo-role';
+  const DEMO_ROLES = { BORROWER_ROLE: 'borrower', EVALUATOR_ROLE: 'evaluator', BANK_ROLE: 'bank' };
+  const demo = () => Boolean(cfg?.demo);
+  const sessionsKey = () => demo() ? DEMO_SESSIONS_KEY : SESSIONS_KEY;
   const pendingMemory = new Map();
   const messages = { AlreadySubmitted: '이미 등록된 신청입니다. 체인 상태를 동기화하세요.', WrongStage: '현재 신청 단계에서 실행할 수 없습니다.',
     WrongEvaluator: '이 신청에 배정된 평가사 지갑으로 전환하세요.', WrongBank: '이 신청에 배정된 은행 지갑으로 전환하세요.',
@@ -31,7 +36,7 @@ globalThis.IPLoanChain = (() => {
     if (value) sessions[value.address.toLowerCase()] = value;
     else if (session) delete sessions[session.address.toLowerCase()];
     session = value;
-    try { localStorage.setItem(SESSIONS_KEY, JSON.stringify(sessions)); }
+    try { localStorage.setItem(sessionsKey(), JSON.stringify(sessions)); }
     catch { /* Sessions then last only for this page. */ }
   }
   function bearer() { return { Authorization: `Bearer ${session.token}` }; }
@@ -41,6 +46,7 @@ globalThis.IPLoanChain = (() => {
   }
   function accountsChanged(accounts) {
     // A session belongs to one wallet. Another account resumes its own session, or has to sign in first.
+    if (demo()) return;
     const next = accounts[0]?.toLowerCase() || null;
     if (onSessionChange && !signingIn && next !== (session?.address.toLowerCase() || null)) {
       session = (next && sessions[next]) || null;
@@ -51,6 +57,7 @@ globalThis.IPLoanChain = (() => {
   async function renderWallet() {
     const label = document.getElementById('walletState');
     if (!label) return;
+    if (demo()) { label.textContent = `${session?.address || '지갑 미연결'} · ${cfg.networkName} (${cfg.chainId})`; return; }
     if (!globalThis.ethereum) { label.textContent = 'MetaMask를 설치하세요. 시연에서도 각 역할의 지갑 서명이 필요합니다.'; return; }
     try {
       const accounts = await ethereum.request({ method: 'eth_accounts' });
@@ -60,7 +67,6 @@ globalThis.IPLoanChain = (() => {
   async function init(apiBase, sessionChanged = null) {
     base = apiBase;
     onSessionChange = sessionChanged;
-    try { sessions = JSON.parse(localStorage.getItem(SESSIONS_KEY) || '{}') || {}; } catch { sessions = {}; }
     try {
       cfg = await request('/chain/config');
       const hint = document.getElementById('chainConfigHint');
@@ -70,12 +76,13 @@ globalThis.IPLoanChain = (() => {
       const hint = document.getElementById('chainConfigHint');
       if (hint) hint.textContent = error.message;
     }
+    try { sessions = JSON.parse(localStorage.getItem(sessionsKey()) || '{}') || {}; } catch { sessions = {}; }
     const button = document.getElementById('walletConnect');
     if (button) button.onclick = async () => {
       try { await connect(); } catch (error) { alert(message(error)); }
       await renderWallet();
     };
-    if (globalThis.ethereum && !ethereum.__iploanEvents) {
+    if (!demo() && globalThis.ethereum && !ethereum.__iploanEvents) {
       ethereum.on('accountsChanged', accountsChanged);
       ethereum.on('chainChanged', renderWallet);
       ethereum.__iploanEvents = true;
@@ -84,6 +91,13 @@ globalThis.IPLoanChain = (() => {
   }
   async function connect(role = null, expectedAddress = null) {
     if (!cfg || (role && !cfg.enabled)) throw new Error('MVP 계약·RPC를 서버에 먼저 설정하세요.');
+    if (demo()) {
+      if (!session) throw new Error('먼저 로그인해 주세요.');
+      if (role && cfg.demoWallets[DEMO_ROLES[role]]?.toLowerCase() !== session.address.toLowerCase()) throw new Error('연결한 지갑에 ' + role + ' 권한이 없습니다.');
+      if (expectedAddress && expectedAddress.toLowerCase() !== session.address.toLowerCase()) throw new Error('이 신청 담당 지갑으로 전환하세요.');
+      await renderWallet();
+      return { address: session.address };
+    }
     if (!globalThis.ethereum) throw new Error('MetaMask를 설치하세요.');
     if (!globalThis.ethers) throw new Error('먼저 npm run build:web을 실행하세요.');
     const target = ethers.toBeHex(cfg.chainId);
@@ -132,6 +146,14 @@ globalThis.IPLoanChain = (() => {
     try {
       const ctx = await connect(role, expectedAddress);
       if (cfg.managerAddress.toLowerCase() !== app.managerAddress?.toLowerCase() || cfg.chainId !== app.chainId) throw new Error('신청 당시 계약·체인으로 서버 설정을 맞추세요.');
+      if (demo()) {
+        // The server signs the same contract call with this role's wallet; only values the wallet would type in are sent.
+        const sent = await postJSON(`/applications/${encodeURIComponent(app.id)}/demo-transaction`,
+          { action, args: { evaluate: [args[2]], repay: [String(args[1]), args[2]] }[action] || [] }, bearer());
+        const hashLabel = document.getElementById('genTxHash');
+        if (hashLabel && sent.txHash) hashLabel.textContent = sent.txHash;
+        return await sync(app);
+      }
       const old = await ctx.contract.getApplication(app.appKey);
       const stage = Number(old.status);
       const completed = (action === 'submit' && stage > 0) || (action === 'evaluate' && stage >= 2) ||
@@ -189,7 +211,17 @@ globalThis.IPLoanChain = (() => {
   }
   // Sign-in proves wallet ownership with a free message signature; roles come from the chain.
   // pick: open MetaMask's account picker first, to connect another account to this site.
-  async function login({ pick = false } = {}) {
+  async function login({ pick = false, role = null } = {}) {
+    if (demo()) {
+      let wanted = role;
+      try { wanted ||= localStorage.getItem(DEMO_ROLE_KEY); } catch { /* Default role below. */ }
+      if (!cfg.demoWallets[wanted]) wanted = Object.keys(cfg.demoWallets)[0];
+      // Every role can be picked from the role menu; the session itself stays one wallet.
+      saveSession({ ...(await postJSON('/auth/demo-login', { role: wanted })), roles: Object.keys(cfg.demoWallets) });
+      try { localStorage.setItem(DEMO_ROLE_KEY, wanted); } catch { /* The role then lasts only for this page. */ }
+      await renderWallet();
+      return session;
+    }
     session = null;
     signingIn = true;
     try {
@@ -207,6 +239,15 @@ globalThis.IPLoanChain = (() => {
   }
   // The active session is the one of the account MetaMask currently gives this site.
   async function restore() {
+    if (demo()) {
+      let role = null;
+      try { role = localStorage.getItem(DEMO_ROLE_KEY); } catch { role = null; }
+      session = sessions[cfg.demoWallets[role]?.toLowerCase()] || null;
+      if (!session) return null;
+      try { await request('/auth/me', { headers: bearer() }); }
+      catch (error) { if (error.status === 401) saveSession(null); else throw error; }
+      return session;
+    }
     let account = null;
     try { account = globalThis.ethereum ? (await ethereum.request({ method: 'eth_accounts' }))[0]?.toLowerCase() || null : null; }
     catch { account = null; }
@@ -243,5 +284,5 @@ globalThis.IPLoanChain = (() => {
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
   return { init, connect, login, logout, restore, proof, register, evaluate, approve, repay, sync, transactionOverrides,
-    document: readDocument, config: () => cfg, session: () => session };
+    document: readDocument, config: () => cfg, session: () => session, demo };
 })();
