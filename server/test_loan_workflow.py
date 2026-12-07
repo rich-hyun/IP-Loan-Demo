@@ -40,6 +40,7 @@ class LoanWorkflowTests(unittest.TestCase):
         self.chain_states = {}
         self.submissions = []
         self.patent_numbers = []
+        self.company_names = []
         self.result = self.provider_job('queued')
         for target, name, value in [
             (native, 'DB_PATH', str(Path(self.tmp.name) / 'loans.db')),
@@ -75,10 +76,11 @@ class LoanWorkflowTests(unittest.TestCase):
         return {'job_id': 'provider-job-1', 'status': state, 'valuation': {'ip_value_krw': value, 'value_status': 'preliminary'},
                 'artifacts': artifacts if artifacts is not None else ({'pdf': '/pdf'} if state == 'completed' else {})}
 
-    def provider_submit(self, path, filename, number, patent_number=None):
+    def provider_submit(self, path, filename, number, patent_number=None, company_name=None):
         self.assertEqual(PDF, path.read_bytes())
         self.submissions.append((filename, number))
         self.patent_numbers.append(patent_number)
+        self.company_names.append(company_name)
         if isinstance(self.result, Exception):
             raise self.result
         return self.result
@@ -306,6 +308,7 @@ class LoanWorkflowTests(unittest.TestCase):
         created = self.create()
         app_id = created.json['id']
         self.assertEqual(['10-2021-0000001'], self.patent_numbers)  # no register number yet: the number on the application
+        self.assertEqual(['가상 통합 기업'], self.company_names)
         with native.app.app_context():
             db = native.get_db()
             db.execute('UPDATE applications SET patentRegister=? WHERE id=?', (json.dumps({'registrationNumber': '10-2642299'}), app_id))

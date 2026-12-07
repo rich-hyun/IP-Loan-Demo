@@ -343,7 +343,8 @@ def submit(native, app_id):
         with tempfile.TemporaryDirectory(prefix='iploan-evaluation-') as folder:
             path = Path(folder) / 'patent.pdf'
             path.write_bytes(plaintext)
-            result = patent_api.submit(path, application['docFileName'], re.sub(r'\D', '', application['bizNo']), patent_number=number)
+            result = patent_api.submit(path, application['docFileName'], re.sub(r'\D', '', application['bizNo']), patent_number=number,
+                                        company_name=(application.get('company') or '').strip()[:200] or None)
         store_result(db, app_id, result)
     except PatentAPIError as exc:
         update(db, app_id, state='submission_unknown' if exc.uncertain else 'submission_rejected', error=safe_error(exc), retryAt=time.time() + (exc.retry_after or 0))
