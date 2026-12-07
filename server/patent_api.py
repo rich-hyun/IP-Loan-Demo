@@ -91,7 +91,11 @@ class PatentAPI:
             }
             retry = exc.headers.get("Retry-After", "")
             retry = int(retry) if retry.isdigit() else (60 if exc.code == 429 else None)
-            raise PatentAPIError(messages.get(exc.code, "보고서 서비스에서 오류가 발생했습니다."),
+            message = messages.get(exc.code, "보고서 서비스에서 오류가 발생했습니다.")
+            # 입력 오류의 공급자 사유(예: KIPRIS에서 공보를 받지 못함)는 짧은 문장이면 함께 보여 준다.
+            if exc.code in {404, 409, 422} and isinstance(detail, str) and 0 < len(detail.strip()) <= 300:
+                message += " (" + detail.strip() + ")"
+            raise PatentAPIError(message,
                                  exc.code if exc.code in messages else 502,
                                  detail=detail, retry_after=retry,
                                  uncertain=data is not None and not 400 <= exc.code < 500) from None
@@ -111,12 +115,17 @@ class PatentAPI:
         except (ValueError, TypeError, OSError, HTTPException):
             raise PatentAPIError("보고서 서비스의 접수·상태 응답을 확인할 수 없습니다.", uncertain=True) from None
 
-    def submit(self, path, filename, business_number):
+    def submit(self, path, filename, business_number, patent_number=None):
+        """단건 평가 접수. 특허번호를 주면 공급자가 KIPRIS 등록공보를 직접 받아 평가한다(API 1.0의 patent_number).
+        회사명(company_name)은 보내지 않는다. 보내면 공급자가 여러 특허를 묶는 평가로 처리하는데, 이 서비스는 아직 연동하지 않았다.
+        PDF는 예전 공급자와의 호환을 위해 함께 보낸다(지금 공급자는 받지 않고 무시한다)."""
         boundary = "iploan-" + uuid.uuid4().hex
+        number_field = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"patent_number\"\r\n\r\n"
+                        f"{patent_number}\r\n") if patent_number else ""
         # 50MiB PDF를 메모리에 복사하지 않고 임시 파일에서 전송한다.
         with tempfile.TemporaryFile() as body:
             body.write((f"--{boundary}\r\nContent-Disposition: form-data; name=\"business_number\"\r\n\r\n"
-                        f"{business_number}\r\n--{boundary}\r\n"
+                        f"{business_number}\r\n{number_field}--{boundary}\r\n"
                         "Content-Disposition: form-data; name=\"patent_pdf\"; filename=\"patent.pdf\"\r\n"
                         "Content-Type: application/pdf\r\n\r\n").encode())
             with Path(path).open("rb") as source:

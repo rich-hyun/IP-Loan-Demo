@@ -304,6 +304,20 @@ def store_result(db, app_id, result):
            error=safe_error(result.get('error') or ''), checkedAt=time.time())
 
 
+# 공급자가 받는 특허번호 형식: 등록번호 10-0000000(-0000) 또는 출원번호 10-0000-0000000 (하이픈 없이도 가능).
+PATENT_NUMBER = re.compile(r'10-[0-9]{7}(?:-0000)?|10[0-9]{7}(?:0000)?|10-[0-9]{4}-[0-9]{7}|10[0-9]{11}')
+
+
+def patent_number(application):
+    """평가에 쓸 특허번호: 등록원부에서 확인한 등록번호, 없으면 신청서의 특허번호. 형식에 맞지 않으면 None."""
+    register = json.loads(application.get('patentRegister') or '{}')
+    for value in (register.get('registrationNumber'), application.get('ipRegNo')):
+        value = str(value or '').strip()
+        if PATENT_NUMBER.fullmatch(value):
+            return value
+    return None
+
+
 def submit(native, app_id):
     db = native.get_db()
     row = job(db, app_id)
@@ -321,12 +335,15 @@ def submit(native, app_id):
         raise WorkflowError('이미 접수 중이거나 접수 여부를 확인해야 합니다.')
     try:
         application = native.find_application(app_id)
+        number = patent_number(application)
+        if not number:
+            raise PatentAPIError('특허 등록번호(10-0000000) 또는 출원번호(10-0000-0000000)를 확인할 수 없어 평가를 접수하지 못했습니다.', 422)
         plaintext = read_document(application, row)
         # Windows needs a closed handle before the provider client opens the file.
         with tempfile.TemporaryDirectory(prefix='iploan-evaluation-') as folder:
             path = Path(folder) / 'patent.pdf'
             path.write_bytes(plaintext)
-            result = patent_api.submit(path, application['docFileName'], re.sub(r'\D', '', application['bizNo']))
+            result = patent_api.submit(path, application['docFileName'], re.sub(r'\D', '', application['bizNo']), patent_number=number)
         store_result(db, app_id, result)
     except PatentAPIError as exc:
         update(db, app_id, state='submission_unknown' if exc.uncertain else 'submission_rejected', error=safe_error(exc), retryAt=time.time() + (exc.retry_after or 0))

@@ -473,6 +473,8 @@ const BORROWER_STATUS_DESC = {
   pending:    '신청이 접수되었습니다',
   doc_verify: '발급기관 원본과 서류를 대조하고 있습니다',
   evaluating: 'IP 가치평가가 진행 중입니다',
+  report_ready: '평가보고서가 나와 평가사가 검토하고 있습니다',
+  report_failed: '평가보고서를 만들지 못했습니다. 평가 접수를 다시 진행해야 합니다',
   review:     '은행 심사가 진행 중입니다',
   approved:   '대출이 승인되었습니다',
   rejected:   '대출이 승인되지 않았습니다',
@@ -516,7 +518,7 @@ function openDetail(id) {
 
   document.getElementById('detailTitle').textContent = app.ipTitle;
   document.getElementById('detailHint').textContent = `${app.id} · ${app.ipType}`;
-  document.getElementById('detailStatus').innerHTML = `${statusBadge(app.status)}<span>${BORROWER_STATUS_DESC[app.status]}</span>`;
+  document.getElementById('detailStatus').innerHTML = `${statusBadge(app.status)}<span>${BORROWER_STATUS_DESC[app.status] || ''}</span>`;
   document.getElementById('detailSteps').innerHTML = PROGRESS_STEPS.map((s, i) => {
     const state = i < doneCount ? 'done' : (i === doneCount ? 'current' : '');
     let time = '';

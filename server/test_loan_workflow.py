@@ -39,6 +39,7 @@ class LoanWorkflowTests(unittest.TestCase):
         self.cfg = {'enabled': True, 'managerAddress': '0x' + '12' * 20, 'chainId': 31337, 'contractVersion': 2}
         self.chain_states = {}
         self.submissions = []
+        self.patent_numbers = []
         self.result = self.provider_job('queued')
         for target, name, value in [
             (native, 'DB_PATH', str(Path(self.tmp.name) / 'loans.db')),
@@ -74,9 +75,10 @@ class LoanWorkflowTests(unittest.TestCase):
         return {'job_id': 'provider-job-1', 'status': state, 'valuation': {'ip_value_krw': value, 'value_status': 'preliminary'},
                 'artifacts': artifacts if artifacts is not None else ({'pdf': '/pdf'} if state == 'completed' else {})}
 
-    def provider_submit(self, path, filename, number):
+    def provider_submit(self, path, filename, number, patent_number=None):
         self.assertEqual(PDF, path.read_bytes())
         self.submissions.append((filename, number))
+        self.patent_numbers.append(patent_number)
         if isinstance(self.result, Exception):
             raise self.result
         return self.result
@@ -91,7 +93,7 @@ class LoanWorkflowTests(unittest.TestCase):
         return {'nonce': response.json['nonce'], 'signature': '0x' + signature.removeprefix('0x')}
 
     def fields(self, **changes):
-        return {'company': '가상 통합 기업', 'bizNo': '123-45-67890', 'amount': '70', 'ipTitle': '가상 특허',
+        return {'company': '가상 통합 기업', 'bizNo': '123-45-67890', 'amount': '70', 'ipTitle': '가상 특허', 'ipRegNo': '10-2021-0000001',
                 'borrowerWallet': self.borrower.address, 'workflow': 'integrated', 'request_id': 'workflow-request-12345', **changes}
 
 
@@ -299,6 +301,24 @@ class LoanWorkflowTests(unittest.TestCase):
         self.assertEqual(409, self.call(app_id, 'retry').status_code)
         self.assertEqual(1, self.count('loan_evaluations'))
         self.assertEqual(0, self.count('credit_cases'))
+
+    def test_submission_sends_the_registered_number_or_the_application_number(self):
+        created = self.create()
+        app_id = created.json['id']
+        self.assertEqual(['10-2021-0000001'], self.patent_numbers)  # no register number yet: the number on the application
+        with native.app.app_context():
+            db = native.get_db()
+            db.execute('UPDATE applications SET patentRegister=? WHERE id=?', (json.dumps({'registrationNumber': '10-2642299'}), app_id))
+            workflow.update(db, app_id, state='failed')
+            db.commit()
+        self.assertEqual(200, self.call(app_id, 'retry').status_code)
+        self.assertEqual('10-2642299', self.patent_numbers[-1])
+
+    def test_without_a_usable_patent_number_nothing_is_sent_to_the_provider(self):
+        created = self.create(self.fields(ipRegNo='등록 예정'))
+        self.assertEqual('submission_rejected', created.json['evaluation']['state'])
+        self.assertIn('특허 등록번호', created.json['evaluation']['error'])
+        self.assertEqual([], self.submissions)
 
     def test_ambiguous_submission_and_stale_process_do_not_duplicate_provider_job(self):
         self.result = PatentAPIError('timeout after acceptance', uncertain=True)
