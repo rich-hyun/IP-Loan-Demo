@@ -33,12 +33,13 @@ class SubmitFieldsTests(unittest.TestCase):
             self.api.submit(self.pdf, 'x.pdf', '5058171241', **kwargs)
         return sent
 
-    def test_patent_number_is_sent_and_company_name_never(self):
-        sent = self.fields(patent_number='10-2339451')
+    def test_patent_number_and_company_name_are_sent_but_no_bundle_fields(self):
+        sent = self.fields(patent_number='10-2339451', company_name='경북햇살농원영농조합법인')
         self.assertEqual(b'5058171241', sent['business_number'])
         self.assertEqual(b'10-2339451', sent['patent_number'])
-        self.assertNotIn('company_name', sent)
-        self.assertNotIn('patent_numbers', sent)
+        self.assertEqual('경북햇살농원영농조합법인', sent['company_name'].decode())
+        for field in ('patent_numbers', 'core_technology', 'valuation_inputs'):
+            self.assertNotIn(field, sent)
         self.assertEqual(b'%PDF-1.4\n%%EOF', sent['patent_pdf'])
 
     def test_without_a_number_the_old_pdf_only_form_is_sent(self):
