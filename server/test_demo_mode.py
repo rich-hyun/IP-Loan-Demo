@@ -220,6 +220,18 @@ class SendTests(unittest.TestCase):
                          (fields['nonce'], fields['gasPrice'], fields['gas'], fields['chainId'], fields['from']))
         self.assertEqual(self.account.address, Account.recover_transaction(self.raw[0]))
 
+    def test_transfer_is_a_plain_signed_coin_send_from_the_account(self):
+        to = Web3.to_checksum_address('0x' + '56' * 20)
+        with patch.object(chain, 'CHAIN_ID', 31337):
+            self.assertEqual('0x' + 'aa' * 32, demo_mode.transfer(chain, self.account, to, 10**14))
+        from eth_account._utils.legacy_transactions import Transaction
+        tx = Transaction.from_bytes(self.raw[0]).as_dict()
+        self.assertEqual((Web3.to_bytes(hexstr=to), 10**14, 21000, 107, 7), (tx['to'], tx['value'], tx['gas'], tx['gasPrice'], tx['nonce']))
+        self.assertEqual(self.account.address, Account.recover_transaction(self.raw[0]))
+        self.w3.eth.send_raw_transaction.side_effect = ValueError({'message': 'insufficient funds for gas * price + value'})
+        with self.assertRaisesRegex(chain.ChainError, '가스 잔액'):
+            demo_mode.transfer(chain, self.account, to, 10**14)
+
     def test_zero_gas_price_follows_the_mustsem_setting(self):
         with patch.object(chain, 'CHAIN_ID', 7601), patch.dict(os.environ, {'IPLOAN_ZERO_GAS_PRICE': '1'}):
             demo_mode.send(chain, self.account, 'finalApprove', [b'k' * 32])

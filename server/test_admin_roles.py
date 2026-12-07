@@ -1,7 +1,8 @@
 """Admin password route: role addresses added and revoked without a wallet, signed by the server's admin key.
 
 Temporary SQLite; the chain reads and the broadcast are test doubles. Pinned here: off by default, the password
-checks before anything is sent, and the exact contract call handed to the sender.
+checks before anything is sent, and the exact contract call handed to the sender, and the MST sent to an added
+address that holds almost none.
 """
 import os
 from pathlib import Path
@@ -33,11 +34,15 @@ class AdminRolesTests(unittest.TestCase):
         self.held = set()               # (wallet, role) pairs on the fake chain
         self.signer_roles = ['admin']
         self.sent = []
+        self.balances = {}              # wallet -> wei; missing means 0, like a new wallet
+        self.transfers = []
         for target, name, value in [
             (native, 'DB_PATH', str(Path(self.tmp.name) / 'loans.db')),
             (admin_roles, 'SETTINGS', self.settings),
             (admin_roles, '_failures', []),
             (demo_mode, 'send', self.send),
+            (demo_mode, 'transfer', self.transfer),
+            (chain, 'balance', lambda wallet: self.balances.get(wallet, 0)),
             (chain, 'MANAGER_ADDRESS', MANAGER),
             (chain, 'config', lambda: {'enabled': True, 'managerAddress': MANAGER, 'chainId': 31337}),
             (chain, 'has_role', lambda wallet, role: (chain.address(wallet), role) in self.held),
@@ -56,6 +61,10 @@ class AdminRolesTests(unittest.TestCase):
         self.sent.append((account.address, method, args))
         return '0x' + 'ee' * 32
 
+    def transfer(self, chain_module, account, to, value):
+        self.transfers.append((account.address, to, value))
+        return '0x' + 'ff' * 32
+
     def change(self, **changes):
         body = {'password': PASSWORD, 'role': 'BANK_ROLE', 'address': WALLET, 'grant': True, **changes}
         return self.client.post('/api/admin/roles', json=body)
@@ -64,7 +73,7 @@ class AdminRolesTests(unittest.TestCase):
         for role in admin_roles.ROLES:
             response = self.change(role=role, address=WALLET.lower())
             self.assertEqual(200, response.status_code, response.get_data(as_text=True))
-            self.assertEqual({'status': 'confirmed', 'txHash': '0x' + 'ee' * 32}, response.json)
+            self.assertEqual({'status': 'confirmed', 'txHash': '0x' + 'ee' * 32}, {k: v for k, v in response.json.items() if k != 'gas'})
             self.assertEqual((self.signer.address, 'grantRole', [Web3.keccak(text=role), WALLET]), self.sent[-1])
         self.held.add((WALLET, 'BANK_ROLE'))
         self.assertEqual(200, self.change(grant=False).status_code)
@@ -73,8 +82,41 @@ class AdminRolesTests(unittest.TestCase):
     def test_a_role_already_in_the_requested_state_sends_nothing(self):
         self.assertEqual({'status': 'unchanged'}, self.change(grant=False).json)
         self.held.add((WALLET, 'BANK_ROLE'))
-        self.assertEqual({'status': 'unchanged'}, self.change(grant=True).json)
+        self.balances[WALLET] = admin_roles.GAS_FLOOR_WEI
+        self.assertEqual({'status': 'unchanged', 'gas': {'wallet': WALLET, 'status': 'enough', 'balance': str(admin_roles.GAS_FLOOR_WEI)}},
+                         self.change(grant=True).json)
         self.assertEqual([], self.sent)
+        self.assertEqual([], self.transfers)
+
+    def test_an_added_address_with_almost_no_mst_gets_gas_from_the_admin_signer(self):
+        self.assertEqual(10**14, admin_roles.GAS_TOP_UP_WEI)
+        self.balances[WALLET] = admin_roles.GAS_FLOOR_WEI - 1
+        response = self.change()
+        self.assertEqual({'wallet': WALLET, 'status': 'sent', 'amount': str(10**14), 'txHash': '0x' + 'ff' * 32}, response.json['gas'])
+        self.assertEqual([(self.signer.address, WALLET, 10**14)], self.transfers)
+        # A wallet that already had the role but no MST gets it too when the address is added again.
+        self.held.add((WALLET, 'BANK_ROLE'))
+        self.balances[WALLET] = 0
+        self.assertEqual('sent', self.change().json['gas']['status'])
+        self.assertEqual(2, len(self.transfers))
+        # Revoking sends none.
+        self.assertNotIn('gas', self.change(grant=False).json)
+        self.assertEqual(2, len(self.transfers))
+
+    def test_a_failed_gas_transfer_leaves_the_role_change_done(self):
+        with patch.object(demo_mode, 'transfer', side_effect=chain.ChainError('지갑의 가스 잔액이 부족합니다.')):
+            response = self.change()
+        self.assertEqual(200, response.status_code)
+        self.assertEqual('confirmed', response.json['status'])
+        self.assertEqual({'wallet': WALLET, 'status': 'failed', 'message': '관리자 지갑의 MST 잔액이 부족합니다.'}, response.json['gas'])
+        with patch.object(chain, 'balance', side_effect=chain.ChainError('지갑 잔액을 읽지 못했습니다.')):
+            self.assertEqual('지갑 잔액을 읽지 못했습니다.', self.change().json['gas']['message'])
+
+    def test_a_refused_role_change_sends_no_gas(self):
+        self.signer_roles = ['bank']
+        self.assertEqual(409, self.change().status_code)
+        self.assertEqual(403, self.change(password='wrong').status_code)
+        self.assertEqual([], self.transfers)
 
     def test_wrong_or_missing_password_sends_nothing(self):
         for password in ('wrong', '', None, 12, PASSWORD + ' '):

@@ -36,6 +36,7 @@
 <div class="field"><label for="roleName">역할</label><select id="roleName"><option value="BORROWER_ROLE">차주기업</option><option value="EVALUATOR_ROLE">평가사</option><option value="BANK_ROLE">은행·여신심사역</option></select></div>
 <div class="field full"><label for="roleAddress">공개 지갑 주소</label><input id="roleAddress" placeholder="0x…"></div>
 </div>
+<p class="help" style="margin-top:12px;">주소를 추가하면 그 주소의 MST(가스)가 0.00005보다 적을 때 관리자 지갑에서 0.0001 MST를 함께 보냅니다. 거래 수십만 번에 쓸 수 있는 양입니다.</p>
 <div class="notice-box warn"><span>권한 회수는 진행 중인 신청의 담당자도 실행할 수 없게 합니다. 회수 전 담당 신청을 확인하세요.</span></div>
 <div class="button-row"><button class="btn btn-primary" id="grantRole">주소 추가</button> <button class="btn btn-outline" id="revokeRole">권한 회수</button>
 <button class="btn btn-outline" id="refreshAdmin">목록 새로고침</button></div>
@@ -65,5 +66,5 @@
 <div class="notice-box"><span>평가사는 신청 접수 시, 은행·여신심사역은 평가가 70% 기준을 통과할 때 위 담당 배정대로 정해집니다. 배정을 바꾸면 그 뒤에 정해지는 담당자부터 적용되고, 이미 담당자가 정해진 신청은 그대로입니다. 지정하지 않으면 등록된 주소 중 임의로 고릅니다.</span></div>
 <pre id="adminResult" aria-live="polite" style="white-space:pre-wrap;overflow-wrap:anywhere;font-family:var(--font-mono);font-size:12px;"></pre>
 </main>
-<script src="js/vendor/ethers.umd.min.js"></script><script src="js/chain.js"></script><script src="js/admin.js?v=20261207-admin-assign"></script>
+<script src="js/vendor/ethers.umd.min.js"></script><script src="js/chain.js"></script><script src="js/admin.js?v=20261207-gas-topup"></script>
 </body></html>

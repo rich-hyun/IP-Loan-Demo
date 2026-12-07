@@ -7,26 +7,26 @@ const admin='0xB3Ec5f2bbB80e90ec457165d13EF469893a54951';
 const zero='0x0000000000000000000000000000000000000000';
 const storageKey=`iploan-deployment:v2:7601:${admin.toLowerCase()}`;
 async function boot(options={}) {
-  const state={deploys:0,grants:0,revokes:0,connects:0,posts:[],granted:[],isAdmin:true,confirm:true,...options};
+  const state={deploys:0,grants:0,revokes:0,connects:0,posts:[],granted:[],sentGas:[],confirms:[],balance:10n**18n,isAdmin:true,confirm:true,...options};
   const elements=new Map();
   function el(id) { if(!elements.has(id)) elements.set(id,{value:id==='adminBank'?admin:'0x1111111111111111111111111111111111111111',textContent:''});return elements.get(id); }
   el('roleName').value='EVALUATOR_ROLE';
   const storage=new Map();
   if(state.previous)storage.set(storageKey,JSON.stringify({txHash:'0xold'}));
-  const provider={getNetwork:async()=>({chainId:7601n}),getTransaction:async()=>({from:admin,to:null,data:state.badData?'0xbad':'0xfeed',chainId:7601n,value:0n}),getTransactionReceipt:async()=>state.receipt||null};
+  const provider={getBalance:async()=>state.balance,getNetwork:async()=>({chainId:7601n}),getTransaction:async()=>({from:admin,to:null,data:state.badData?'0xbad':'0xfeed',chainId:7601n,value:0n}),getTransactionReceipt:async()=>state.receipt||null};
   const makeTx=async()=>({hash:'0xnew',wait:async()=>({status:1})});
   const grant=async(role,account)=>{state.grants++;state.granted.push([role,account]);return makeTx();};grant.staticCall=async()=>{};
   const revoke=async()=>{state.revokes++;return makeTx();};revoke.staticCall=async()=>{};
   const cfg={chainId:7601,enabled:!!state.enabled,managerAddress:state.enabled?'0xmanager':null,abi:state.enabled?[]:undefined,roleMembers:state.members||{BORROWER_ROLE:[],EVALUATOR_ROLE:[],BANK_ROLE:[]},
     ...(state.adminPassword?{adminPassword:true}:{})};
   const context=vm.createContext({location:{hostname:'127.0.0.1'},document:{getElementById:el},
-    IPLoanChain:{init:async()=>{},connect:async()=>{state.connects++;return{address:admin,provider,signer:{}};},config:()=>cfg,transactionOverrides:()=>({})},
-    ethers:{ZeroAddress:zero,ZeroHash:'0xzero',id:x=>x,getAddress:x=>x,
+    IPLoanChain:{init:async()=>{},connect:async()=>{state.connects++;return{address:admin,provider,signer:{sendTransaction:async tx=>{state.sentGas.push(tx);return{hash:'0xgas',wait:async()=>({status:1})};}}};},config:()=>cfg,transactionOverrides:()=>({})},
+    ethers:{ZeroAddress:zero,ZeroHash:'0xzero',id:x=>x,getAddress:x=>x,parseEther:s=>BigInt(Math.round(Number(s)*1e18)),formatEther:v=>String(Number(BigInt(v))/1e18),
       Contract:class {contractVersion=async()=>2;hasRole=async(role,account)=>role==='0xzero'?(account===admin?state.isAdmin:state.granted.some(([r,a])=>r==='0xzero'&&a===account)):!!state.hasRole;grantRole=grant;revokeRole=revoke;
         getRoleMemberCount=async()=>1+state.granted.filter(([r])=>r==='0xzero').length;getRoleMember=async(role,i)=>[admin,...state.granted.filter(([r])=>r==='0xzero').map(([,a])=>a)][i];},
       ContractFactory:class {getDeployTransaction=async()=>({data:'0xfeed'});deploy=async()=>{state.deploys++;return{deploymentTransaction:()=>({hash:'0xnew',wait:async()=>({status:1})}),getAddress:async()=> '0xmanager',accessSBT:async()=> '0xsbt',debtNFT:async()=> '0xnft'};}}},
-    fetch:async(url,init)=>url.includes('/admin/assignments')?(init?.method==='POST'&&state.posts.push([url,JSON.parse(init.body)]),{ok:true,json:async()=>state.assignments}):init?.method==='POST'?(state.posts.push([url,JSON.parse(init.body)]),state.refuse?{ok:false,json:async()=>({message:state.refuse})}:{ok:true,json:async()=>(state.unchanged?{status:'unchanged'}:{status:'confirmed',txHash:'0xserver'})}):state.noArtifact?{ok:false,json:async()=>({message:'404'})}:({ok:true,json:async()=>({abi:[{type:'function',name:'submitApplication',inputs:Array(5)},{type:'function',name:'confirmEvaluation',inputs:Array(state.oldAbi?4:5)}],bytecode:'0xfeed',compiler:{version:'0.8.24+commit.test',evmVersion:'paris'}})}),
-    localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},confirm:()=>state.confirm});
+    fetch:async(url,init)=>url.includes('/admin/assignments')?(init?.method==='POST'&&state.posts.push([url,JSON.parse(init.body)]),{ok:true,json:async()=>state.assignments}):init?.method==='POST'?(state.posts.push([url,JSON.parse(init.body)]),state.refuse?{ok:false,json:async()=>({message:state.refuse})}:{ok:true,json:async()=>({...(state.unchanged?{status:'unchanged'}:{status:'confirmed',txHash:'0xserver'}),...(state.serverGas?{gas:state.serverGas}:{})})}):state.noArtifact?{ok:false,json:async()=>({message:'404'})}:({ok:true,json:async()=>({abi:[{type:'function',name:'submitApplication',inputs:Array(5)},{type:'function',name:'confirmEvaluation',inputs:Array(state.oldAbi?4:5)}],bytecode:'0xfeed',compiler:{version:'0.8.24+commit.test',evmVersion:'paris'}})}),
+    localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},confirm:m=>(state.confirms.push(m),state.confirm)});
   vm.runInContext(source,context); await vm.runInContext('adminReady',context);
   return{state,el,storage,run:s=>vm.runInContext(s,context)};
 }
@@ -123,4 +123,42 @@ test('담당 배정 shows each borrower\'s own, default or random pick and saves
 test('without the admin password route the 담당 배정 form stays hidden',async()=>{
   const h=await boot({enabled:true,members:{BORROWER_ROLE:[],EVALUATOR_ROLE:[],BANK_ROLE:[]},assignments:{default:{borrower:'*',evaluator:'',bank:''},rules:[]}});
   assert.equal(h.el('assignForm').hidden,true);
+});
+
+test('the admin wallet sends 0.0001 MST to an added address with almost none, after its own confirm',async()=>{
+  const h=await boot({enabled:true,balance:0n});await h.el('grantRole').onclick();
+  assert.equal(h.state.grants,1);assert.equal(h.state.sentGas.length,1);
+  assert.equal(h.state.sentGas[0].to,'0x1111111111111111111111111111111111111111');assert.equal(h.state.sentGas[0].value,10n**14n);
+  assert.match(h.state.confirms.at(-1),/0.0001 MST를 보냅니다/);
+  assert.match(h.el('adminResult').textContent,/권한 변경 완료\n0x1111…1111: 가스 0.0001 MST 보냄 \(거래 0xgas\)/);
+  const again=await boot({enabled:true,hasRole:true,balance:0n});await again.el('grantRole').onclick();
+  assert.deepEqual([again.state.grants,again.state.sentGas.length],[0,1]);
+});
+test('a wallet with enough MST, a revoke or the admin role gets no gas',async()=>{
+  const h=await boot({enabled:true,balance:5n*10n**13n});await h.el('grantRole').onclick();
+  assert.equal(h.state.sentGas.length,0);assert.match(h.el('adminResult').textContent,/가스 잔액 충분 \(0.00005 MST\), 보내지 않음/);
+  const r=await boot({enabled:true,hasRole:true,balance:0n});await r.el('revokeRole').onclick();assert.equal(r.state.sentGas.length,0);
+  const a=await boot({enabled:true,balance:0n});a.el('newAdminAddress').value='0x2222222222222222222222222222222222222222';await a.el('grantAdmin').onclick();assert.equal(a.state.sentGas.length,0);
+});
+test('cancelling the gas confirm still leaves the role added',async()=>{
+  const h=await boot({enabled:true,balance:0n});
+  let n=0;Object.defineProperty(h.state,'confirm',{get:()=>n++===0});  // the role confirm yes, the gas confirm no
+  await h.el('grantRole').onclick();
+  assert.deepEqual([h.state.grants,h.state.sentGas.length],[1,0]);assert.match(h.el('adminResult').textContent,/권한 변경 완료\n가스 보내기를 취소했습니다/);
+});
+test('the password route shows what the server did about gas',async()=>{
+  const h=await boot({enabled:true,adminPassword:true,serverGas:{wallet:'0x1111111111111111111111111111111111111111',status:'sent',amount:'100000000000000',txHash:'0xservergas'}});
+  h.el('adminPassword').value='the admin password';await h.el('grantRole').onclick();
+  assert.match(h.el('adminResult').textContent,/권한 변경 완료\n거래: 0xserver\n0x1111…1111: 가스 0.0001 MST 보냄 \(거래 0xservergas\)/);
+  h.state.serverGas={wallet:'0x1111111111111111111111111111111111111111',status:'failed',message:'관리자 지갑의 MST 잔액이 부족합니다.'};await h.el('grantRole').onclick();
+  assert.match(h.el('adminResult').textContent,/가스를 보내지 못했습니다. 관리자 지갑의 MST 잔액이 부족합니다/);
+  assert.equal(h.state.sentGas.length,0);
+});
+test('saving a 담당 배정 lists the gas sent to the named evaluator and bank',async()=>{
+  const E1='0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee1',B1='0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb1';
+  const assignments={default:{borrower:'*',evaluator:'',bank:''},rules:[],gas:[{wallet:E1,status:'sent',amount:'100000000000000',txHash:'0xg1'},{wallet:B1,status:'enough',balance:'10000000000000000'}]};
+  const h=await boot({enabled:true,adminPassword:true,members:{BORROWER_ROLE:[],EVALUATOR_ROLE:[E1],BANK_ROLE:[B1]},assignments});
+  h.el('assignPassword').value='pw';h.el('assignEvaluator').value=E1;h.el('assignBank').value=B1;
+  await h.el('saveAssignment').onclick();
+  assert.equal(h.el('adminResult').textContent,'배정을 저장했습니다. 이후 접수·평가 통과부터 적용됩니다.\n0xeeee…eee1: 가스 0.0001 MST 보냄 (거래 0xg1)\n0xbbbb…bbb1: 가스 잔액 충분 (0.01 MST), 보내지 않음');
 });

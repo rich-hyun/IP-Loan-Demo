@@ -7,6 +7,9 @@ server/.env 에 아래 두 줄을 넣고 API를 다시 시작하면 켜진다.
     IPLOAN_ADMIN_SIGNER_KEY=0x...    # 계약의 관리자 권한(DEFAULT_ADMIN_ROLE)을 가진 지갑의 개인키
 
 켜져 있는 동안에는 비밀번호를 아는 누구나 세 역할의 주소를 바꿀 수 있다. 관리자 권한 자체와 계약 배포는 다루지 않는다.
+
+새로 등록한 주소는 MST가 없어 거래를 낼 수 없다. 그래서 주소를 추가할 때(이미 그 역할이 있어도)와 담당 배정을 저장할 때,
+받는 주소의 잔액이 GAS_FLOOR_WEI보다 적으면 서명 지갑에서 GAS_TOP_UP_WEI를 보낸다(gas_top_up).
 """
 import re
 import secrets
@@ -25,6 +28,8 @@ else:
 
 ROLES = ("BORROWER_ROLE", "EVALUATOR_ROLE", "BANK_ROLE")
 MIN_PASSWORD_LENGTH = 12
+GAS_TOP_UP_WEI = 10**14        # 0.0001 MST: at 107 wei a gas, enough for hundreds of thousands of transactions
+GAS_FLOOR_WEI = GAS_TOP_UP_WEI // 2  # send only to a wallet holding less than this, so repeated clicks do not pile up
 FAILURE_LIMIT, FAILURE_WINDOW = 5, 300  # wrong passwords per window (seconds), counted in each worker process
 _failures = []
 _failures_lock = Lock()
@@ -70,6 +75,20 @@ def password_refusal(supplied):
     return "관리자 비밀번호가 맞지 않습니다.", 403, "wrong_password"
 
 
+def gas_top_up(chain, account, wallet):
+    """Sends GAS_TOP_UP_WEI from the admin signer to a wallet holding less than GAS_FLOOR_WEI. Never raises: the role
+    change or the saved rule it follows stands either way, and the result says what happened for the screen."""
+    try:
+        held = chain.balance(wallet)
+        if held >= GAS_FLOOR_WEI:
+            return {"wallet": wallet, "status": "enough", "balance": str(held)}
+        tx_hash = demo_mode.transfer(chain, account, wallet, GAS_TOP_UP_WEI)
+        return {"wallet": wallet, "status": "sent", "amount": str(GAS_TOP_UP_WEI), "txHash": tx_hash}
+    except chain.ChainError as exc:
+        message = "관리자 지갑의 MST 잔액이 부족합니다." if "가스 잔액" in str(exc) else str(exc)
+        return {"wallet": wallet, "status": "failed", "message": message}
+
+
 def register(native):
     app, chain = native.app, native.chain
 
@@ -92,10 +111,14 @@ def register(native):
             return native.error_response(str(exc), 400, "invalid_address")
         try:
             if chain.has_role(wallet, role) == grant:
-                return jsonify({"status": "unchanged"})
-            if "admin" not in chain.roles(account.address):
-                raise chain.ChainError("서버의 서명 지갑에 계약 관리자 권한이 없습니다.")
-            method = "grantRole" if grant else "revokeRole"
-            return jsonify({"status": "confirmed", "txHash": demo_mode.send(chain, account, method, [Web3.keccak(text=role), wallet])})
+                result = {"status": "unchanged"}
+            else:
+                if "admin" not in chain.roles(account.address):
+                    raise chain.ChainError("서버의 서명 지갑에 계약 관리자 권한이 없습니다.")
+                method = "grantRole" if grant else "revokeRole"
+                result = {"status": "confirmed", "txHash": demo_mode.send(chain, account, method, [Web3.keccak(text=role), wallet])}
         except chain.ChainError as exc:
             return native.error_response(str(exc), 409, "role_change_failed")
+        if grant:
+            result["gas"] = gas_top_up(chain, account, wallet)
+        return jsonify(result)

@@ -58,6 +58,16 @@ def _manager():
     return w3, manager
 
 
+def balance(wallet):
+    """The wallet's coin balance in wei (what it can spend on gas)."""
+    w3, _ = _manager()
+    try:
+        return w3.eth.get_balance(address(wallet))
+    except Exception as exc:
+        _forget()
+        raise ChainError("지갑 잔액을 읽지 못했습니다.") from exc
+
+
 def _forget():
     """After an unexpected RPC failure the next read connects and checks the chain again (RPC down, local chain restarted)."""
     _clients.pop((RPC_URL, CHAIN_ID, MANAGER_ADDRESS), None)

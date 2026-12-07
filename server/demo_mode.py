@@ -78,26 +78,21 @@ def revert_message(manager, error):
     return "컨트랙트가 거래를 거절했습니다."
 
 
-def send(chain, account, method, args):
-    """Signs and broadcasts one contract call from `account`, waits for it and returns the transaction hash."""
-    w3, manager = chain._manager()
-    call = getattr(manager.functions, method)(*args)
+def _broadcast(chain, w3, account, build):
+    """Signs the transaction `build` makes from the common fields, broadcasts it, waits for it and returns its hash."""
     try:
         # One wallet can be used from several screens at once; keep its nonces in order within this worker.
         with _send_lock:
             fields = {"from": account.address, "chainId": chain.CHAIN_ID,
                       "nonce": w3.eth.get_transaction_count(account.address, "pending"),
                       "gasPrice": 0 if chain.zero_gas_price() else w3.eth.gas_price}
-            fields["gas"] = call.estimate_gas(fields) * 12 // 10
-            signed = account.sign_transaction(call.build_transaction(fields))
+            signed = account.sign_transaction(build(fields))
             tx_hash = w3.eth.send_raw_transaction(signed.raw_transaction)
         receipt = w3.eth.wait_for_transaction_receipt(tx_hash, timeout=120)
-    except (ContractCustomError, ContractLogicError) as exc:
-        raise chain.ChainError(revert_message(manager, exc)) from exc
+    except (ContractCustomError, ContractLogicError, chain.ChainError):
+        raise
     except TimeExhausted as exc:
         raise chain.ChainError("거래를 보냈지만 아직 확정되지 않았습니다. 잠시 후 체인 확인을 눌러 주세요.") from exc
-    except chain.ChainError:
-        raise
     except Exception as exc:
         if "insufficient funds" in str(exc).lower():
             raise chain.ChainError("지갑의 가스 잔액이 부족합니다.") from exc
@@ -105,6 +100,26 @@ def send(chain, account, method, args):
     if receipt["status"] != 1:
         raise chain.ChainError("거래가 체인에서 실패했습니다.")
     return Web3.to_hex(tx_hash)
+
+
+def send(chain, account, method, args):
+    """Signs and broadcasts one contract call from `account`, waits for it and returns the transaction hash."""
+    w3, manager = chain._manager()
+    call = getattr(manager.functions, method)(*args)
+
+    def build(fields):
+        fields["gas"] = call.estimate_gas(fields) * 12 // 10
+        return call.build_transaction(fields)
+    try:
+        return _broadcast(chain, w3, account, build)
+    except (ContractCustomError, ContractLogicError) as exc:
+        raise chain.ChainError(revert_message(manager, exc)) from exc
+
+
+def transfer(chain, account, to, value):
+    """Sends `value` wei of the chain's coin from `account` to `to` (a plain transfer), returns the transaction hash."""
+    w3, _ = chain._manager()
+    return _broadcast(chain, w3, account, lambda fields: {**fields, "to": to, "value": value, "gas": 21000})
 
 
 def contract_call(native, application, action, args):
