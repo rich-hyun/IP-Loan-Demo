@@ -6,9 +6,11 @@ import { HDNodeWallet, Interface, Mnemonic, Wallet, id as keccakText } from 'eth
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const REPO = path.resolve(ROOT, '..', '..');
-export const RUN_DIR = path.join(ROOT, 'run');
+// TPS_RUN_DIR moves the run state (test DB, mock IPFS, pools) off the repository, e.g. to a local disk when the repo is on NFS.
+export const RUN_DIR = process.env.TPS_RUN_DIR ? path.resolve(process.env.TPS_RUN_DIR) : path.join(ROOT, 'run');
 export const config = JSON.parse(readFileSync(path.join(ROOT, 'tps.config.json'), 'utf8'));
-export const ENV = config.environment;
+// TPS_RPC_URL / TPS_API_BASE move the test chain and API to other loopback ports when the configured ones are taken on this host.
+export const ENV = { ...config.environment, ...(process.env.TPS_RPC_URL ? { rpcUrl: process.env.TPS_RPC_URL } : {}), ...(process.env.TPS_API_BASE ? { apiBase: process.env.TPS_API_BASE } : {}) };
 
 export function loadJson(file) { return JSON.parse(readFileSync(file, 'utf8')); }
 export function runState() {

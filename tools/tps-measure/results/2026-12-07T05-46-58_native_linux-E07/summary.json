@@ -1,0 +1,98 @@
+{
+  "environment": {
+    "measuredBy": "tools/tps-measure/tps-measure.mjs",
+    "network": "native",
+    "chain": "HardhatNetwork/3.0.0/@nomicfoundation/edr/0.3.8 (local test chain 31337, automine)",
+    "manager": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+    "api": "http://127.0.0.1:5101/api, http://127.0.0.1:5102/api (server/app.py, 2 processes x 4 threads via waitress; IPFS·LLM 평가·등록원부 API 는 시험 대역)",
+    "host": {
+      "os": "Linux 6.8.0-101-generic x64",
+      "cpu": "AMD Ryzen 9 5950X 16-Core Processor",
+      "logicalCores": 32,
+      "memoryGB": 125.7,
+      "node": "v22.21.0"
+    },
+    "virtualUsers": 10,
+    "durationSeconds": 60,
+    "runs": 3
+  },
+  "summary": [
+    {
+      "id": "E07",
+      "api": "IP RWA화 API",
+      "name": "IP 가치평가서 등록",
+      "kind": "http",
+      "request": "POST /applications/{id}/evaluation-report",
+      "target": 5,
+      "tpsMean": 16.233333333333334,
+      "avgMsMean": 612.3866772609675,
+      "p95MsMean": 1383.8757970000079,
+      "successRateMean": 100,
+      "success": 2922,
+      "total": 2922,
+      "verdict": "달성",
+      "runs": [
+        {
+          "endpoint": "E07",
+          "run": 1,
+          "start": "2026-12-07T05:46:58.747Z",
+          "end": "2026-12-07T05:47:58.747Z",
+          "durationSeconds": 60,
+          "virtualUsers": 10,
+          "total": 1041,
+          "success": 1041,
+          "tps": 17.35,
+          "avgMs": 572.6342148751205,
+          "p50Ms": 466.3555579999993,
+          "p95Ms": 1339.0753029999978,
+          "maxMs": 2908.510187,
+          "successRate": 100,
+          "inFlightAtClose": 10,
+          "poolExhausted": false,
+          "blocks": 0,
+          "errors": {}
+        },
+        {
+          "endpoint": "E07",
+          "run": 2,
+          "start": "2026-12-07T05:48:04.433Z",
+          "end": "2026-12-07T05:49:04.433Z",
+          "durationSeconds": 60,
+          "virtualUsers": 10,
+          "total": 945,
+          "success": 945,
+          "tps": 15.75,
+          "avgMs": 628.4267985904753,
+          "p50Ms": 543.7554999999993,
+          "p95Ms": 1383.9029140000057,
+          "maxMs": 3889.9922979999974,
+          "successRate": 100,
+          "inFlightAtClose": 10,
+          "poolExhausted": false,
+          "blocks": 0,
+          "errors": {}
+        },
+        {
+          "endpoint": "E07",
+          "run": 3,
+          "start": "2026-12-07T05:49:10.070Z",
+          "end": "2026-12-07T05:50:10.070Z",
+          "durationSeconds": 60,
+          "virtualUsers": 10,
+          "total": 936,
+          "success": 936,
+          "tps": 15.6,
+          "avgMs": 636.0990183173068,
+          "p50Ms": 537.6933509999944,
+          "p95Ms": 1428.6491740000201,
+          "maxMs": 3109.9452440000023,
+          "successRate": 100,
+          "inFlightAtClose": 10,
+          "poolExhausted": false,
+          "blocks": 0,
+          "errors": {}
+        }
+      ]
+    }
+  ]
+}

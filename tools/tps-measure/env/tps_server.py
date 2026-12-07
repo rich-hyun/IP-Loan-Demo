@@ -84,6 +84,16 @@ REPORT_PDF = b'%PDF-1.4\n% TPS TEST DOUBLE evaluation report\n' + os.urandom(200
 patent_api.submit = fixture_submit
 patent_api.artifact = lambda *_: io.BytesIO(REPORT_PDF)
 
+
+def provider_blocked(*_args, **_kwargs):
+    raise RuntimeError("TPS test: the paid evaluation provider must never be called")
+
+
+# The provider bills per report. submit/artifact are the fixtures above; every other provider path fails here instead
+# of opening a connection, even when server/.env carries a token (patent_api reads that file as well as the environment).
+patent_api.token = ""
+patent_api._open = provider_blocked
+
 if __name__ == "__main__":
     from waitress import serve
     port = int(os.environ.get("IPLOAN_TPS_PORT", "5101"))

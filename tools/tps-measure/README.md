@@ -9,7 +9,7 @@ KISA 「TPS 성능 측정 결과 보고서」의 API 엔드포인트 10종 TPS�
 | 체인 | Hardhat 로컬 노드 (chain id 31337, automine, 127.0.0.1:8545). v2 `IPLoanManager`를 매번 새로 배포한다 |
 | 역할 지갑 | 차주·평가사·은행 각 1개 (운영과 같은 구성). 기본은 공개 Hardhat 시험 니모닉이며 31337에서만 허용한다. `TPS_MNEMONIC` 또는 `TPS_ADMIN_KEY`·`TPS_BORROWER_KEY`·`TPS_EVALUATOR_KEY`·`TPS_BANK_KEY`로 바꿀 수 있다 |
 | API | 실제 `server/app.py`. `env/tps_server.py`가 waitress로 띄우며 운영(gunicorn `-w 2 --threads 4`)처럼 2개 프로세스 × 4 스레드로 실행하고, 클라이언트가 번갈아 요청한다 |
-| 시험 대역 | 외부 서비스만 대체한다. IPFS 업로드·게이트웨이는 로컬 파일, LLM 평가 API는 완료 응답 고정(`server/integration_runner.py` 픽스처와 같은 형식), 등록원부 API는 미설정 응답 |
+| 시험 대역 | 외부 서비스만 대체한다. IPFS 업로드·게이트웨이는 로컬 파일, LLM 평가 API는 완료 응답 고정(`server/integration_runner.py` 픽스처와 같은 형식), 등록원부 API는 미설정 응답. 평가 API는 보고서마다 과금되므로 접수·보고서 외의 호출 경로도 시험 서버에서 막는다(`server/.env`에 토큰이 있어도 연결하지 않는다) |
 | 문서 | 실제 등록공고문과 같은 크기(993,736바이트)의 시험용 PDF |
 
 ## 엔드포인트 매핑
@@ -48,5 +48,15 @@ node prepare-pool.mjs --created 18000 --evaluating 18000 --eligible 18000 --reus
 node tps-measure.mjs            # 설정값(가상 사용자 10명, 60초, 3회)으로 10종 측정
 node tps-measure.mjs --endpoints E01,E07 --duration 60 --runs 3
 ```
+
+다른 호스트에서 돌릴 때 쓰는 환경변수:
+
+| 변수 | 용도 |
+| --- | --- |
+| `TPS_PYTHON` | `server/venv` 대신 쓸 Python (requirements.txt + waitress 설치) |
+| `TPS_RPC_URL`, `TPS_API_BASE` | 설정 파일의 포트가 이미 쓰이고 있을 때 시험 체인·API의 loopback 주소 (예: `http://127.0.0.1:18545`) |
+| `TPS_RUN_DIR` | 시험 DB·IPFS 대역·pool을 둘 폴더. 저장소가 NFS에 있으면 로컬 디스크로 옮긴다 |
+
+신청번호는 `LN-2026-0110`~`9998`의 9,889개뿐이라, 한 번 띄운 시험 환경에서 서버 신청(E01 요청 + `reusable` + `rightsChecked`)이 그 수에 가까워지지 않게 한다. E07의 `rightsChecked`는 측정 중 소진되지 않을 만큼(TPS × 측정 초 × 회차보다 넉넉히) 준비하고, 그만큼 크면 E01과 E07을 환경을 새로 띄워 따로 측정한 뒤 `merge-results.mjs`로 합친다.
 
 결과는 `results/<시각>_native/`에 저장한다. `summary.md`·`summary.json`이 요약, `raw/<ID>_run<n>.csv`가 요청별 기록이다.
