@@ -8,6 +8,7 @@ The .env settings (IPLOAN_ASSIGNMENT_EVALUATOR / _BANK / _BY_BORROWER) are copie
 differ from what was copied last time: a restart with the same .env keeps what was saved on admin.html, and editing
 .env then restarting still works as before (it replaces the saved rules).
 An application keeps the evaluator and bank it was given: a rule change applies to later assignments only.
+Saving a rule also sends a little MST to the named evaluator and bank when they hold almost none (admin_roles.gas_top_up).
 """
 import json
 import os
@@ -110,6 +111,7 @@ def register(native, admin_roles):
         if not all(isinstance(data.get(key, ""), str) for key in ("borrower", "evaluator", "bank")):
             return native.error_response("차주·평가사·은행 주소를 확인하세요.", 400, "invalid_request")
         db = native.get_db()
+        topped = []
         try:
             if data.get("remove") is True:
                 if data.get("borrower") == DEFAULT:
@@ -119,7 +121,9 @@ def register(native, admin_roles):
                 borrower, evaluator, bank = _validate(chain, data)
                 db.execute("DELETE FROM assignment_rules WHERE lower(borrower) = lower(?)", (borrower,))
                 db.execute("INSERT INTO assignment_rules VALUES (?, ?, ?, ?)", (borrower, evaluator, bank, int(time.time())))
+                topped = [wallet for wallet in (evaluator, bank) if wallet]
             db.commit()
         except chain.ChainError as exc:
             return native.error_response(str(exc), 400, "invalid_assignment")
-        return jsonify(listing(db))
+        account = admin_roles.signer()
+        return jsonify({**listing(db), "gas": [admin_roles.gas_top_up(chain, account, wallet) for wallet in topped]})

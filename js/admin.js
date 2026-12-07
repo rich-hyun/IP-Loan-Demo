@@ -16,6 +16,28 @@ async function postJSON(url, body) {
   if (!response.ok) throw new Error(data.message || '서버 요청 실패');
   return data;
 }
+// New wallets hold no MST for gas. Adding an address (or saving a 담당 배정) sends a little from the admin wallet when the
+// address holds less than the floor; same amounts as GAS_TOP_UP_WEI / GAS_FLOOR_WEI in server/admin_roles.py.
+const GAS_TOP_UP = '0.0001', GAS_FLOOR = '0.00005';
+function gasLine(g) {
+  const who = shortAddr(g.wallet) + ': ';
+  if (g.status === 'sent') return who + `가스 ${ethers.formatEther(g.amount)} MST 보냄 (거래 ${g.txHash})`;
+  if (g.status === 'enough') return who + `가스 잔액 충분 (${ethers.formatEther(g.balance)} MST), 보내지 않음`;
+  return who + '가스를 보내지 못했습니다. ' + g.message;
+}
+// MetaMask mode: the admin wallet sends it, after its own confirm. A failure here leaves the role change done.
+async function walletTopUp({ provider, signer }, address) {
+  try {
+    const balance = await provider.getBalance(address);
+    if (balance >= ethers.parseEther(GAS_FLOOR)) return gasLine({ wallet: address, status: 'enough', balance });
+    if (!confirm(`${address} 의 가스 잔액이 ${ethers.formatEther(balance)} MST입니다. 관리자 지갑에서 ${GAS_TOP_UP} MST를 보냅니다. MetaMask에서 승인하세요.`)) return '가스 보내기를 취소했습니다.';
+    const tx = await signer.sendTransaction({ to: address, value: ethers.parseEther(GAS_TOP_UP), ...IPLoanChain.transactionOverrides() });
+    await tx.wait(1, 120000);
+    return gasLine({ wallet: address, status: 'sent', amount: ethers.parseEther(GAS_TOP_UP), txHash: tx.hash });
+  } catch (error) {
+    return error.code === 4001 || error.code === 'ACTION_REJECTED' ? '가스 보내기를 취소했습니다.' : gasLine({ wallet: address, status: 'failed', message: error.shortMessage || error.message });
+  }
+}
 // On when the API holds an admin password and signing key (server/admin_roles.py); otherwise the admin wallet signs.
 const passwordMode = () => Boolean(IPLoanChain.config()?.adminPassword);
 async function action(work) {
@@ -82,8 +104,11 @@ for (const [button, remove] of [['saveAssignment', false], ['removeAssignment', 
     const borrower = el('assignBorrower').value || '*';
     if (remove && borrower === '*') throw new Error('기본 배정은 지울 수 없습니다. 지정 안 함으로 저장하세요.');
     const body = remove ? { password, borrower, remove: true } : { password, borrower, evaluator: el('assignEvaluator').value, bank: el('assignBank').value };
-    renderAssignments(await postJSON(`${ADMIN_API}/admin/assignments`, body));
-    result.textContent = remove ? '이 차주의 따로 정한 배정을 지웠습니다. 이제 기본 배정을 따릅니다.' : '배정을 저장했습니다. 이후 접수·평가 통과부터 적용됩니다.';
+    if (!remove) result.textContent = '배정 저장 중… (가스가 없는 담당자에게는 MST를 보내고 확정까지 기다립니다)';
+    const saved = await postJSON(`${ADMIN_API}/admin/assignments`, body);
+    renderAssignments(saved);
+    result.textContent = remove ? '이 차주의 따로 정한 배정을 지웠습니다. 이제 기본 배정을 따릅니다.'
+      : ['배정을 저장했습니다. 이후 접수·평가 통과부터 적용됩니다.', ...(saved.gas || []).map(gasLine)].join('\n');
   });
 }
 async function managerContext() {
@@ -147,13 +172,17 @@ for (const [button, grant, admin] of [['grantRole', true], ['revokeRole', false]
       if (!confirm(`${role}: ${address} 권한을 ${grant ? '추가' : '회수'}합니다.${grant ? '' : ' 진행 중인 담당 신청의 실행도 중단됩니다.'}`)) return;
       result.textContent = '권한 변경 전송 중…';
       const sent = await postJSON(`${ADMIN_API}/admin/roles`, { password, role, address, grant });
-      result.textContent = sent.status === 'unchanged' ? '이미 요청한 권한 상태입니다.' : `권한 변경 완료\n거래: ${sent.txHash}`;
+      result.textContent = (sent.status === 'unchanged' ? '이미 요청한 권한 상태입니다.' : `권한 변경 완료\n거래: ${sent.txHash}`) + (sent.gas ? '\n' + gasLine(sent.gas) : '');
       await refreshAdmin();
       return;
     }
-    const { manager } = await managerContext();
+    const ctx = await managerContext(), { manager } = ctx;
     const roleId = admin ? ethers.ZeroHash : ethers.id(role);
-    if (await manager.hasRole(roleId, address) === grant) { result.textContent = '이미 요청한 권한 상태입니다.'; return; }
+    if (await manager.hasRole(roleId, address) === grant) {
+      result.textContent = '이미 요청한 권한 상태입니다.';
+      if (grant && !admin) result.textContent += '\n' + await walletTopUp(ctx, address);
+      return;
+    }
     if (!confirm(admin ? `${address} 에 관리자 권한을 부여합니다. 이 주소는 지금 관리자와 같은 권한(주소 추가·회수, 관리자 추가)을 갖고, 이 화면에서는 회수할 수 없습니다. MetaMask에서 승인하세요.`
       : `${role}: ${address} 권한을 ${grant ? '추가' : '회수'}합니다. ${grant ? '' : '진행 중인 담당 신청의 실행도 중단됩니다. '}MetaMask에서 승인하세요.`)) return;
     const overrides = IPLoanChain.transactionOverrides();
@@ -163,6 +192,7 @@ for (const [button, grant, admin] of [['grantRole', true], ['revokeRole', false]
     result.textContent = `권한 변경 전송: ${tx.hash}`;
     await tx.wait(1, 120000);
     result.textContent += '\n권한 변경 완료';
+    if (grant && !admin) result.textContent += '\n' + await walletTopUp(ctx, address);
     if (admin) {
       const count = Number(await manager.getRoleMemberCount(roleId));
       result.textContent += '\n현재 관리자:\n' + (await Promise.all([...Array(count).keys()].map(i => manager.getRoleMember(roleId, i)))).join('\n');
