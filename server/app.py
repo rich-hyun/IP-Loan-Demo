@@ -34,9 +34,10 @@ from eth_account import Account
 from eth_account.messages import encode_defunct
 from web3 import Web3
 if __package__:
-    from . import admin_roles, auth, chain, demo_mode, loan_workflow, patent_pdf, patent_register
+    from . import admin_roles, assignments, auth, chain, demo_mode, loan_workflow, patent_pdf, patent_register
 else:
     import admin_roles
+    import assignments
     import auth
     import chain
     import demo_mode
@@ -269,6 +270,7 @@ def init_db():
         for statement in auth.SCHEMA:
             conn.execute(statement)
         loan_workflow.migrate(conn)
+        assignments.migrate(conn, chain)
         existing_columns = {row[1] for row in conn.execute("PRAGMA table_info(applications)")}
         for column, column_type in MIGRATION_COLUMNS.items():
             if column not in existing_columns:
@@ -434,7 +436,7 @@ def create_application():
             cfg = chain.config()
             borrower = chain.address(data.get("borrowerWallet"))
             chain.require_role(borrower, "BORROWER_ROLE")
-            evaluator = chain.select_evaluator(cfg, borrower)
+            evaluator = chain.select_evaluator(cfg, borrower, assignments.preferred(get_db(), borrower, "evaluator"))
             chain_fields = {"borrowerWallet": borrower, "evaluatorWallet": evaluator, "bankWallet": None,
                             "managerAddress": cfg["managerAddress"], "chainId": cfg["chainId"], "chainStatus": "None", "repaidAmount": 0}
         except chain.ChainError as exc:
@@ -807,7 +809,8 @@ def assign_bank(application):
     current = application.get("bankWallet")
     if current and chain.has_role(current, "BANK_ROLE"):
         return current
-    selected = chain.select_bank(chain.config(), application["evaluatorWallet"], application["borrowerWallet"])
+    selected = chain.select_bank(chain.config(), application["evaluatorWallet"], application["borrowerWallet"],
+                                 assignments.preferred(get_db(), application["borrowerWallet"], "bank"))
     db = get_db()
     db.execute("UPDATE applications SET bankWallet = ? WHERE id = ? AND bankWallet IS ?", (selected, application["id"], current))
     db.commit()
@@ -992,6 +995,7 @@ def request_too_large(_error):
 loan_workflow.register(sys.modules[__name__])
 demo_mode.register(sys.modules[__name__])
 admin_roles.register(sys.modules[__name__])
+assignments.register(sys.modules[__name__], admin_roles)
 if __package__:
     from . import token_cards_api
 else:

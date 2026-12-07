@@ -35,6 +35,56 @@ async function refreshAdmin() {
   }
   if (!cfg?.enabled) return;
   el('roleMembers').textContent = allowedRoles.map(role => role + '\n' + (cfg.roleMembers[role] || []).join('\n')).join('\n\n');
+  try { renderAssignments(await getJSON(`${ADMIN_API}/admin/assignments`)); }
+  catch (error) { el('assignRows').innerHTML = `<tr><td colspan="3">${esc(error.message)}</td></tr>`; }
+}
+// 담당 배정 (server/assignments.py): who reviews whose applications. Row '*' is the default for every other borrower.
+let assignments = null;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const shortAddr = a => a ? a.slice(0, 6) + '…' + a.slice(-4) : '';
+const ruleOf = borrower => borrower === '*' ? assignments.default : assignments.rules.find(r => r.borrower.toLowerCase() === borrower.toLowerCase());
+function effective(borrower, field) {
+  const own = borrower === '*' ? '' : ruleOf(borrower)?.[field];
+  const picked = own || assignments.default[field];
+  return picked ? `<span style="font-family:var(--font-mono)" title="${esc(picked)}">${esc(shortAddr(picked))}</span>${own ? '' : borrower === '*' ? '' : ' <span class="hint">기본</span>'}` : '<span class="hint">임의</span>';
+}
+function renderAssignments(data) {
+  if (!data?.default || !Array.isArray(data.rules)) return;
+  assignments = data;
+  const members = IPLoanChain.config()?.roleMembers || {};
+  const borrowers = members.BORROWER_ROLE || [];
+  el('assignRows').innerHTML = [['*', '기본 (따로 정하지 않은 모든 차주)'], ...borrowers.map(b => [b, b])].map(([b, label]) =>
+    `<tr><td>${b === '*' ? esc(label) : `<span style="font-family:var(--font-mono)" title="${esc(b)}">${esc(shortAddr(b))}</span>`}</td><td>${effective(b, 'evaluator')}</td><td>${effective(b, 'bank')}</td></tr>`).join('');
+  const current = el('assignBorrower').value;
+  el('assignBorrower').innerHTML = [['*', '기본 (따로 정하지 않은 모든 차주)'], ...borrowers.map(b => [b, b + (ruleOf(b) ? ' · 따로 정함' : '')])]
+    .map(([v, label]) => `<option value="${esc(v)}">${esc(label)}</option>`).join('');
+  if (current === '*' || borrowers.includes(current)) el('assignBorrower').value = current;
+  el('assignForm').hidden = !passwordMode();
+  fillAssignment();
+}
+function fillAssignment() {
+  if (!assignments) return;
+  const borrower = el('assignBorrower').value || '*';
+  const members = IPLoanChain.config()?.roleMembers || {};
+  const rule = ruleOf(borrower) || {};
+  for (const [field, role, id] of [['evaluator', 'EVALUATOR_ROLE', 'assignEvaluator'], ['bank', 'BANK_ROLE', 'assignBank']]) {
+    const blank = borrower === '*' ? '지정 안 함 (등록된 주소 중 임의)' : '기본 따름';
+    el(id).innerHTML = [['', blank], ...(members[role] || []).filter(a => a.toLowerCase() !== borrower.toLowerCase()).map(a => [a, a])]
+      .map(([v, label]) => `<option value="${esc(v)}">${esc(label)}</option>`).join('');
+    el(id).value = rule[field] || '';
+  }
+}
+el('assignBorrower').onchange = fillAssignment;
+for (const [button, remove] of [['saveAssignment', false], ['removeAssignment', true]]) {
+  el(button).onclick = () => action(async () => {
+    const password = el('assignPassword').value || el('adminPassword').value;
+    if (!password) throw new Error('관리자 비밀번호를 입력하세요.');
+    const borrower = el('assignBorrower').value || '*';
+    if (remove && borrower === '*') throw new Error('기본 배정은 지울 수 없습니다. 지정 안 함으로 저장하세요.');
+    const body = remove ? { password, borrower, remove: true } : { password, borrower, evaluator: el('assignEvaluator').value, bank: el('assignBank').value };
+    renderAssignments(await postJSON(`${ADMIN_API}/admin/assignments`, body));
+    result.textContent = remove ? '이 차주의 따로 정한 배정을 지웠습니다. 이제 기본 배정을 따릅니다.' : '배정을 저장했습니다. 이후 접수·평가 통과부터 적용됩니다.';
+  });
 }
 async function managerContext() {
   const ctx = await IPLoanChain.connect();

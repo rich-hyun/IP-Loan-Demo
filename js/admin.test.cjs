@@ -17,7 +17,7 @@ async function boot(options={}) {
   const makeTx=async()=>({hash:'0xnew',wait:async()=>({status:1})});
   const grant=async(role,account)=>{state.grants++;state.granted.push([role,account]);return makeTx();};grant.staticCall=async()=>{};
   const revoke=async()=>{state.revokes++;return makeTx();};revoke.staticCall=async()=>{};
-  const cfg={chainId:7601,enabled:!!state.enabled,managerAddress:state.enabled?'0xmanager':null,abi:state.enabled?[]:undefined,roleMembers:{BORROWER_ROLE:[],EVALUATOR_ROLE:[],BANK_ROLE:[]},
+  const cfg={chainId:7601,enabled:!!state.enabled,managerAddress:state.enabled?'0xmanager':null,abi:state.enabled?[]:undefined,roleMembers:state.members||{BORROWER_ROLE:[],EVALUATOR_ROLE:[],BANK_ROLE:[]},
     ...(state.adminPassword?{adminPassword:true}:{})};
   const context=vm.createContext({location:{hostname:'127.0.0.1'},document:{getElementById:el},
     IPLoanChain:{init:async()=>{},connect:async()=>{state.connects++;return{address:admin,provider,signer:{}};},config:()=>cfg,transactionOverrides:()=>({})},
@@ -25,7 +25,7 @@ async function boot(options={}) {
       Contract:class {contractVersion=async()=>2;hasRole=async(role,account)=>role==='0xzero'?(account===admin?state.isAdmin:state.granted.some(([r,a])=>r==='0xzero'&&a===account)):!!state.hasRole;grantRole=grant;revokeRole=revoke;
         getRoleMemberCount=async()=>1+state.granted.filter(([r])=>r==='0xzero').length;getRoleMember=async(role,i)=>[admin,...state.granted.filter(([r])=>r==='0xzero').map(([,a])=>a)][i];},
       ContractFactory:class {getDeployTransaction=async()=>({data:'0xfeed'});deploy=async()=>{state.deploys++;return{deploymentTransaction:()=>({hash:'0xnew',wait:async()=>({status:1})}),getAddress:async()=> '0xmanager',accessSBT:async()=> '0xsbt',debtNFT:async()=> '0xnft'};}}},
-    fetch:async(url,init)=>init?.method==='POST'?(state.posts.push([url,JSON.parse(init.body)]),state.refuse?{ok:false,json:async()=>({message:state.refuse})}:{ok:true,json:async()=>(state.unchanged?{status:'unchanged'}:{status:'confirmed',txHash:'0xserver'})}):state.noArtifact?{ok:false,json:async()=>({message:'404'})}:({ok:true,json:async()=>({abi:[{type:'function',name:'submitApplication',inputs:Array(5)},{type:'function',name:'confirmEvaluation',inputs:Array(state.oldAbi?4:5)}],bytecode:'0xfeed',compiler:{version:'0.8.24+commit.test',evmVersion:'paris'}})}),
+    fetch:async(url,init)=>url.includes('/admin/assignments')?(init?.method==='POST'&&state.posts.push([url,JSON.parse(init.body)]),{ok:true,json:async()=>state.assignments}):init?.method==='POST'?(state.posts.push([url,JSON.parse(init.body)]),state.refuse?{ok:false,json:async()=>({message:state.refuse})}:{ok:true,json:async()=>(state.unchanged?{status:'unchanged'}:{status:'confirmed',txHash:'0xserver'})}):state.noArtifact?{ok:false,json:async()=>({message:'404'})}:({ok:true,json:async()=>({abi:[{type:'function',name:'submitApplication',inputs:Array(5)},{type:'function',name:'confirmEvaluation',inputs:Array(state.oldAbi?4:5)}],bytecode:'0xfeed',compiler:{version:'0.8.24+commit.test',evmVersion:'paris'}})}),
     localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},confirm:()=>state.confirm});
   vm.runInContext(source,context); await vm.runInContext('adminReady',context);
   return{state,el,storage,run:s=>vm.runInContext(s,context)};
@@ -99,4 +99,28 @@ test('with an admin password the admin role still goes through the wallet, never
   const h=await boot({enabled:true,adminPassword:true});h.el('adminPassword').value='the admin password';
   await h.el('grantAdmin').onclick();
   assert.deepEqual([h.state.posts.length,h.state.connects,h.state.grants],[0,1,1]);assert.equal(h.state.granted[0][0],'0xzero');
+});
+test('담당 배정 shows each borrower\'s own, default or random pick and saves the chosen pair with the password',async()=>{
+  const R1='0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1',R2='0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa2';
+  const E1='0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee1',E2='0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee2',B1='0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb1';
+  const assignments={default:{borrower:'*',evaluator:E1,bank:''},rules:[{borrower:R1,evaluator:E2,bank:B1}]};
+  const h=await boot({enabled:true,adminPassword:true,members:{BORROWER_ROLE:[R1,R2],EVALUATOR_ROLE:[E1,E2],BANK_ROLE:[B1]},assignments});
+  assert.equal(h.el('assignForm').hidden,false);
+  const rows=h.el('assignRows').innerHTML.split('</tr>');
+  assert.match(rows[0],/기본 \(따로 정하지 않은 모든 차주\)/);assert.match(rows[0],/0xeeee…eee1/);assert.match(rows[0],/임의/);
+  assert.match(rows[1],/0xeeee…eee2/);assert.match(rows[1],/0xbbbb…bbb1/);assert.doesNotMatch(rows[1],/기본</);
+  assert.match(rows[2],/0xeeee…eee1<\/span> <span class="hint">기본/);
+  h.el('assignBorrower').value=R2;h.el('assignBorrower').onchange();
+  h.el('assignEvaluator').value=E2;h.el('assignBank').value=B1;h.el('assignPassword').value='the admin password';
+  await h.el('saveAssignment').onclick();
+  assert.deepEqual(h.state.posts.at(-1),['http://127.0.0.1:5001/api/admin/assignments',{password:'the admin password',borrower:R2,evaluator:E2,bank:B1}]);
+  assert.match(h.el('adminResult').textContent,/배정을 저장했습니다/);
+  await h.el('removeAssignment').onclick();
+  assert.deepEqual(h.state.posts.at(-1)[1],{password:'the admin password',borrower:R2,remove:true});
+  h.el('assignBorrower').value='*';const count=h.state.posts.length;await h.el('removeAssignment').onclick();
+  assert.equal(h.state.posts.length,count);assert.match(h.el('adminResult').textContent,/기본 배정은 지울 수 없습니다/);
+});
+test('without the admin password route the 담당 배정 form stays hidden',async()=>{
+  const h=await boot({enabled:true,members:{BORROWER_ROLE:[],EVALUATOR_ROLE:[],BANK_ROLE:[]},assignments:{default:{borrower:'*',evaluator:'',bank:''},rules:[]}});
+  assert.equal(h.el('assignForm').hidden,true);
 });
