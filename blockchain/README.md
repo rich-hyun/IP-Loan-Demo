@@ -21,7 +21,7 @@ Solidity 0.8.24, EVM Paris, optimizer 200, viaIR 설정을 사용한다.
 차주·평가사·은행 주소는 관리자가 admin.html에서 MetaMask로 여러 개 추가·회수한다.
 서버에 관리자 비밀번호를 설정하면 MetaMask 없이 비밀번호로 한다(server/README.md).
 서버가 등록된 주소 중에서 신청 접수 시 평가사를, 평가가 70% 기준을 통과하면 은행·여신심사역을 배정한다.
-`IPLOAN_ASSIGNMENT_EVALUATOR`/`IPLOAN_ASSIGNMENT_BANK`를 지정하면 그 주소만, 비우면 임의 선택한다.
+누가 맡을지는 admin.html의 **담당 배정**에서 차주별·기본으로 정한다(관리자 비밀번호, 재시작 불필요). 정하지 않으면 임의 선택한다. 자세한 규칙은 server/README.md.
 차주 본인은 담당자가 될 수 없고 평가사는 같은 신청의 은행이 될 수 없다(서버·계약 모두 검사).
 
 RPC: https://block.mustree.kr

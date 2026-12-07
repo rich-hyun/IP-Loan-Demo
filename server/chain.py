@@ -101,14 +101,17 @@ def _borrower_preference(borrower, role):
     return ""
 
 
-def _select(cfg, role, setting, excluded, borrower):
-    """Select only from on-chain role holders; caller-provided participant fields are never used."""
+def _select(cfg, role, setting, excluded, borrower, preferred=None):
+    """Select only from on-chain role holders; caller-provided participant fields are never used.
+    preferred: the address the admin's assignment rules name ('' = random). None falls back to the .env settings."""
     members = [address(wallet) for wallet in cfg["roleMembers"][role]]
-    preferred = _borrower_preference(borrower, role) or os.environ.get(setting, "").strip()
+    source = "관리자 화면 배정 설정의" if preferred is not None else setting
+    if preferred is None:
+        preferred = _borrower_preference(borrower, role) or os.environ.get(setting, "").strip()
     if preferred:
         preferred = address(preferred)
         if preferred not in members:
-            raise ChainError(f"{setting} 주소에 {role} 권한이 없습니다.")
+            raise ChainError(f"{source} 주소에 {role} 권한이 없습니다. 관리자 화면에서 배정을 고쳐 주세요.")
         members = [preferred]
     candidates = [wallet for wallet in members if wallet.lower() not in {x.lower() for x in excluded}]
     if not candidates:
@@ -116,14 +119,14 @@ def _select(cfg, role, setting, excluded, borrower):
     return secrets.choice(candidates)
 
 
-def select_evaluator(cfg, borrower):
+def select_evaluator(cfg, borrower, preferred=None):
     """Assigned when the application is created."""
-    return _select(cfg, "EVALUATOR_ROLE", "IPLOAN_ASSIGNMENT_EVALUATOR", {borrower}, borrower)
+    return _select(cfg, "EVALUATOR_ROLE", "IPLOAN_ASSIGNMENT_EVALUATOR", {borrower}, borrower, preferred)
 
 
-def select_bank(cfg, evaluator, borrower):
+def select_bank(cfg, evaluator, borrower, preferred=None):
     """Assigned when an evaluation that passes the 70% rule is prepared."""
-    return _select(cfg, "BANK_ROLE", "IPLOAN_ASSIGNMENT_BANK", {evaluator, borrower}, borrower)
+    return _select(cfg, "BANK_ROLE", "IPLOAN_ASSIGNMENT_BANK", {evaluator, borrower}, borrower, preferred)
 
 
 def eligible(amount, appraised_value):

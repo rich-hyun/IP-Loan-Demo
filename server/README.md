@@ -39,8 +39,9 @@ server/.venv/bin/python server/app.py
 | IPLOAN_RPC_URL | https://block.mustree.kr |
 | IPLOAN_CHAIN_ID | 7601 |
 | IPLOAN_MANAGER_ADDRESS | 기본 없음. 배포한 v2 Manager 필요 |
-| IPLOAN_ASSIGNMENT_EVALUATOR | 비우면 등록된 평가사 중 임의 배정. 지정 시 그 주소만(역할 없으면 신청 거절) |
-| IPLOAN_ASSIGNMENT_BANK | 비우면 등록된 은행 중 임의 배정. 지정 시 그 주소만(역할 없으면 보고서 준비 거절) |
+| IPLOAN_ASSIGNMENT_EVALUATOR | 담당 배정의 기본 평가사로 옮겨진다(아래 "담당 배정"). 비우면 등록된 평가사 중 임의 배정 |
+| IPLOAN_ASSIGNMENT_BANK | 담당 배정의 기본 은행으로 옮겨진다. 비우면 등록된 은행 중 임의 배정 |
+| IPLOAN_ASSIGNMENT_BY_BORROWER | `차주=평가사/은행,...` 차주별 배정으로 옮겨진다 |
 | IPLOAN_IPFS_UPLOAD_URL | https://api.mustree.kr/upload |
 | IPLOAN_IPFS_GATEWAY | https://rwa-gw.mustree.kr/ipfs/ |
 | IPLOAN_MAX_DOCUMENT_BYTES | 20971520 |
@@ -81,6 +82,17 @@ IPLOAN_ADMIN_SIGNER_KEY=0x...    # 계약의 관리자 권한(DEFAULT_ADMIN_ROLE
 - 비밀번호를 5번 틀리면 5분간 거절한다(작업 프로세스별로 센다). 서명 지갑에는 가스 잔액이 있어야 한다.
 - 비밀번호와 키는 .env에만 둔다(.gitignore 대상). API 응답에는 켜짐 여부만 실린다(/api/chain/config의 adminPassword).
 
+## 담당 배정 (관리자 화면)
+
+어느 차주의 신청을 어느 평가사·은행이 맡을지는 admin.html의 **담당 배정**에서 관리자 비밀번호로 정한다(server/assignments.py, DB 표 `assignment_rules`).
+저장하면 바로 적용되고 API를 다시 시작할 필요가 없다.
+
+- 차주별 줄이 있으면 그 줄, 칸이 비었거나 줄이 없으면 **기본** 줄을 따른다. 기본도 비었으면 등록된 주소 중 임의로 고른다.
+- 저장할 때 평가사·은행 주소가 지금 그 역할을 가졌는지, 차주 본인이나 평가사=은행이 아닌지 확인한다. 나중에 역할이 회수되면 그 배정은 다른 주소로 바꾸지 않고 접수·평가를 거절한다.
+- 평가사는 신청 접수 때, 은행은 평가가 70% 기준을 통과할 때 정해지고 그 뒤에는 바뀌지 않는다. 배정을 바꿔도 이미 담당이 정해진 신청은 그대로다.
+- .env의 `IPLOAN_ASSIGNMENT_*` 세 줄은 API가 시작할 때 이 표로 옮겨진다. 단 지난번에 옮긴 값과 같으면 건너뛰므로, 같은 .env로 재시작해도 화면에서 저장한 배정이 유지된다. .env를 고쳐 재시작하면 표 전체가 .env 내용으로 바뀐다.
+- 조회(GET /api/admin/assignments)는 공개 주소만 돌려준다. 변경(POST)은 관리자 비밀번호가 켜져 있을 때만 된다.
+
 ## 연결과 보안 범위
 
 - server/chain.py는 RPC·계약·역할·신청 내용·소유권을 읽고 확인한다. 서명 키·자동 tx 없음.
@@ -107,7 +119,7 @@ API 전체와 상태는 [설계 문서](../docs/대출신청-암호화-토큰-�
 
 ```bash
 cd IP-Loan-Demo  # 저장소 루트
-IPLOAN_MANAGER_ADDRESS= server/.venv/bin/python -m unittest server.test_app server.test_patent_integration server.test_participant_assignment server.test_demo_mode server.test_admin_roles -v
+IPLOAN_MANAGER_ADDRESS= server/.venv/bin/python -m unittest server.test_app server.test_patent_integration server.test_participant_assignment server.test_demo_mode server.test_admin_roles server.test_assignments -v
 node --test js/app.test.cjs js/chain.test.cjs js/chain.demo.test.cjs js/admin.test.cjs
 cd blockchain
 npm test
