@@ -65,10 +65,26 @@ IPLOAN_DEMO_KEY_BANK=0x...
 - 켜진 동안에는 화면을 여는 누구나 세 역할의 거래를 낼 수 있다. 시험 기간에만 켜고, 관리자 지갑의 키는 넣지 않는다.
 - 키는 .env에만 둔다(.gitignore 대상). API 응답에는 주소만 실린다(/api/chain/config의 demoWallets).
 
+## 관리자 비밀번호로 역할 주소 관리
+
+admin.html의 주소 추가·권한 회수를 관리자 MetaMask 지갑 없이 비밀번호로 한다. 거래는 서버가 관리자 지갑의 키로 서명해 보낸다.
+server/.env에 아래 두 줄을 넣고 API를 다시 시작하면 켜진다. 한 줄이라도 없으면 꺼져 있고, admin.html은 지금처럼 관리자 지갑으로 동작한다.
+
+```bash
+IPLOAN_ADMIN_PASSWORD=...        # 12자 이상. 더 짧으면 켜지지 않는다
+IPLOAN_ADMIN_SIGNER_KEY=0x...    # 계약의 관리자 권한(DEFAULT_ADMIN_ROLE)을 가진 지갑의 개인키
+```
+
+- 켜진 동안에는 비밀번호를 아는 누구나 차주·평가사·은행 주소를 추가·회수할 수 있다(POST /api/admin/roles).
+  자기 지갑을 은행·평가사로 등록할 수도 있으므로 비밀번호는 관리자 권한과 같게 다룬다.
+- 비밀번호로는 세 역할만 바꾼다. 관리자 권한 변경과 계약 배포는 관리자 지갑으로만 한다.
+- 비밀번호를 5번 틀리면 5분간 거절한다(작업 프로세스별로 센다). 서명 지갑에는 가스 잔액이 있어야 한다.
+- 비밀번호와 키는 .env에만 둔다(.gitignore 대상). API 응답에는 켜짐 여부만 실린다(/api/chain/config의 adminPassword).
+
 ## 연결과 보안 범위
 
 - server/chain.py는 RPC·계약·역할·신청 내용·소유권을 읽고 확인한다. 서명 키·자동 tx 없음.
-  서버가 거래에 서명하는 것은 아래 시험 모드를 켰을 때의 server/demo_mode.py뿐이다.
+  서버가 거래에 서명하는 것은 위 시험 모드(server/demo_mode.py)나 관리자 비밀번호(server/admin_roles.py)를 켰을 때뿐이다.
 - /sync는 실제 체인 상태만 반영한다. 클라이언트 tokenId·status·상환금액을 증거로 받아들이지 않는다.
 - 담당자 배정: 평가사는 신청 접수 시, 은행·여신심사역은 70% 기준을 통과하는 평가보고서 준비 시 체인의 역할 보유자 중에서 고른다.
   클라이언트가 보낸 담당자 주소는 쓰지 않으며, 차주 본인과 해당 신청의 평가사는 후보에서 제외한다.
@@ -91,7 +107,7 @@ API 전체와 상태는 [설계 문서](../docs/대출신청-암호화-토큰-�
 
 ```bash
 cd IP-Loan-Demo  # 저장소 루트
-IPLOAN_MANAGER_ADDRESS= server/.venv/bin/python -m unittest server.test_app server.test_patent_integration server.test_participant_assignment server.test_demo_mode -v
+IPLOAN_MANAGER_ADDRESS= server/.venv/bin/python -m unittest server.test_app server.test_patent_integration server.test_participant_assignment server.test_demo_mode server.test_admin_roles -v
 node --test js/app.test.cjs js/chain.test.cjs js/chain.demo.test.cjs js/admin.test.cjs
 cd blockchain
 npm test
