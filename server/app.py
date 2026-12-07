@@ -373,12 +373,48 @@ def error_response(message, status_code, code):
     return jsonify({"error": code, "message": message}), status_code
 
 
-def generate_id(conn):
+def generate_id(conn, preferred=None):
+    """A free application id. `preferred`, an id picked before the creation lock, is kept while it is still free."""
+    candidate = preferred
     while True:
-        candidate = "LN-2026-" + str(random.randint(110, 9998)).zfill(4)
-        exists = conn.execute("SELECT 1 FROM applications WHERE id = ?", (candidate,)).fetchone()
-        if not exists:
+        candidate = candidate or "LN-2026-" + str(random.randint(110, 9998)).zfill(4)
+        if not conn.execute("SELECT 1 FROM applications WHERE id = ?", (candidate,)).fetchone():
             return candidate
+        candidate = None
+
+
+def request_profile(db, data):
+    """(profile id, stored profile) of a creation request: the chosen profile, otherwise the one saved for the company."""
+    profile_id = data.get("borrowerProfileId") or None
+    if profile_id:
+        return profile_id, db.execute("SELECT * FROM borrower_profiles WHERE id = ?", (profile_id,)).fetchone()
+    # 기존 API 클라이언트도 기업별 프로필에 연결한다.
+    profile = db.execute(
+        "SELECT * FROM borrower_profiles WHERE company = ?", ((data.get("company") or "").strip(),)
+    ).fetchone()
+    return (profile["id"] if profile else None), profile
+
+
+def request_title(data):
+    return (data.get("ipTitle") or "미입력 IP 자산")[:200]
+
+
+def draw_token_cards(data, cfg):
+    """Draws the token cards ahead of the creation lock, from an unlocked read of the borrower profile and a free id.
+    create_application() reads both again under the lock, and token_media.prepare() draws again if they differ from
+    what was drawn here. None when the request will not reach the upload; the locked path then reports why."""
+    if cfg.get("tokenMediaVersion", 0) < 2 or str(data.get("demoHashMismatch", "")).lower() in {"1", "true", "on"}:
+        return None
+    if __package__:
+        from . import token_media
+    else:
+        import token_media
+    db = get_db()
+    _, profile = request_profile(db, data)
+    try:
+        return token_media.render({"id": generate_id(db), **profile_values(data, profile), "ipTitle": request_title(data)})
+    except (ValueError, token_media.TokenMediaError):
+        return None
 
 
 @app.route("/api/health", methods=["GET"])
@@ -459,28 +495,29 @@ def create_application():
     if register.get("lapsedAt"):
         return error_response(register["message"], 422, "patent_lapsed")
 
+    def replay(prior):
+        public = application_to_public(prior)
+        profile = get_db().execute("SELECT * FROM borrower_profiles WHERE id=?", (prior["borrowerProfileId"],)).fetchone()
+        if profile:
+            public["borrowerProfile"] = dict(profile)
+        return jsonify(public), 200
+
     workflow_identity = None
+    drawn = None
     if data.get("workflow") == "integrated" or not app.config.get("ALLOW_LEGACY_TEST_SUBMISSIONS", False):
         prior, workflow_identity = loan_workflow.begin_create(sys.modules[__name__], plaintext)
         if prior:
-            replay = application_to_public(prior)
-            profile = get_db().execute("SELECT * FROM borrower_profiles WHERE id=?", (prior["borrowerProfileId"],)).fetchone()
-            if profile:
-                replay["borrowerProfile"] = dict(profile)
-            return jsonify(replay), 200
+            return replay(prior)
+        # Every other application waits while this one holds the write lock, so the CPU work comes first.
+        drawn = draw_token_cards(data, cfg if chain_fields else {})
+        prior = loan_workflow.lock_create(sys.modules[__name__], workflow_identity)
+        if prior:
+            return replay(prior)
 
     db = get_db()
-    profile_id = data.get("borrowerProfileId") or None
-    if profile_id:
-        profile = db.execute("SELECT * FROM borrower_profiles WHERE id = ?", (profile_id,)).fetchone()
-        if profile is None:
-            return error_response("차주기업 프로필을 다시 선택해 주세요.", 404, "profile_not_found")
-    else:
-        # 기존 API 클라이언트도 기업별 프로필에 연결한다.
-        profile = db.execute(
-            "SELECT * FROM borrower_profiles WHERE company = ?", ((data.get("company") or "").strip(),)
-        ).fetchone()
-        profile_id = profile["id"] if profile else None
+    profile_id, profile = request_profile(db, data)
+    if profile_id and profile is None:
+        return error_response("차주기업 프로필을 다시 선택해 주세요.", 404, "profile_not_found")
     try:
         values = profile_values(data, profile)
     except ValueError as exc:
@@ -490,7 +527,7 @@ def create_application():
     ).fetchone()
     if duplicate and duplicate["id"] != profile_id:
         return error_response("이미 등록된 기업명입니다. 해당 기업 프로필을 선택해 주세요.", 409, "duplicate_company")
-    new_id = generate_id(db)
+    new_id = generate_id(db, drawn["fields"]["id"] if drawn else None)
 
     try:
         amount = int(data.get("amount") or 0)
@@ -514,7 +551,7 @@ def create_application():
         **values,
         "borrowerProfileId": profile_id,
         "ipType": (data.get("ipType") or "특허권")[:50],
-        "ipTitle": (data.get("ipTitle") or "미입력 IP 자산")[:200],
+        "ipTitle": request_title(data),
         "amount": amount,
         "termMonths": int(term) if term else None,
         "status": "doc_verify",
@@ -564,7 +601,7 @@ def create_application():
             try:
                 if cfg.get('tokenMediaVersion', 0) >= 2 and cfg.get('tokenMediaGateway') != token_media.HTTPS_GATEWAY:
                     raise token_media.TokenMediaError('Contract gateway mismatch')
-                media = token_media.prepare(base_record, upload_ipfs_payload, https=True)
+                media = token_media.prepare(base_record, upload_ipfs_payload, https=True, rendered=drawn)
             except token_media.TokenMediaError:
                 return error_response('토큰 카드 생성 설정을 확인해 주세요.', 503, 'token_media_failed')
     except IpfsUploadError as exc:

@@ -1,0 +1,95 @@
+{
+  "environment": {
+    "measuredBy": "tools/tps-measure/tps-measure.mjs",
+    "network": "native",
+    "chain": "HardhatNetwork/3.0.0/@nomicfoundation/edr/0.3.8 (local test chain 31337, automine)",
+    "manager": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+    "api": "http://127.0.0.1:5101/api, http://127.0.0.1:5102/api (server/app.py, 2 processes x 4 threads via waitress; IPFS·LLM 평가·등록원부 API 는 시험 대역)",
+    "host": {
+      "os": "Linux 6.8.0-101-generic x64",
+      "cpu": "AMD Ryzen 9 5950X 16-Core Processor",
+      "logicalCores": 32,
+      "memoryGB": 125.7,
+      "node": "v22.21.0"
+    },
+    "virtualUsers": 10,
+    "durationSeconds": 30,
+    "runs": 1
+  },
+  "summary": [
+    {
+      "id": "E01",
+      "api": "LLM 가치평가 API",
+      "name": "IP 평가요청",
+      "kind": "http",
+      "request": "POST /applications",
+      "target": 10,
+      "tpsMean": 2.033333333333333,
+      "avgMsMean": 4576.977429459016,
+      "p95MsMean": 8828.525665000001,
+      "successRateMean": 100,
+      "success": 61,
+      "total": 61,
+      "verdict": "미달",
+      "runs": [
+        {
+          "endpoint": "E01",
+          "run": 1,
+          "start": "2026-12-07T05:10:27.990Z",
+          "end": "2026-12-07T05:10:57.990Z",
+          "durationSeconds": 30,
+          "virtualUsers": 10,
+          "total": 61,
+          "success": 61,
+          "tps": 2.033333333333333,
+          "avgMs": 4576.977429459016,
+          "p50Ms": 4311.930308999999,
+          "p95Ms": 8828.525665000001,
+          "maxMs": 9874.533018000002,
+          "successRate": 100,
+          "inFlightAtClose": 10,
+          "poolExhausted": false,
+          "blocks": 0,
+          "errors": {}
+        }
+      ]
+    },
+    {
+      "id": "E07",
+      "api": "IP RWA화 API",
+      "name": "IP 가치평가서 등록",
+      "kind": "http",
+      "request": "POST /applications/{id}/evaluation-report",
+      "target": 5,
+      "tpsMean": 8.666666666666666,
+      "avgMsMean": 867.320127607693,
+      "p95MsMean": 1180.2637000000032,
+      "successRateMean": 100,
+      "success": 260,
+      "total": 260,
+      "verdict": "무효(pool 소진)",
+      "runs": [
+        {
+          "endpoint": "E07",
+          "run": 1,
+          "start": "2026-12-07T05:11:07.463Z",
+          "end": "2026-12-07T05:11:37.463Z",
+          "durationSeconds": 30,
+          "virtualUsers": 10,
+          "total": 260,
+          "success": 260,
+          "tps": 8.666666666666666,
+          "avgMs": 867.320127607693,
+          "p50Ms": 823.3528219999935,
+          "p95Ms": 1180.2637000000032,
+          "maxMs": 1323.3909310000017,
+          "successRate": 100,
+          "inFlightAtClose": 0,
+          "poolExhausted": true,
+          "blocks": 0,
+          "errors": {}
+        }
+      ]
+    }
+  ]
+}

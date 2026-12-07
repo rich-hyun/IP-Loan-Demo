@@ -83,7 +83,8 @@ class Plate:
 
     def png(self):
         output = io.BytesIO()
-        self.image.resize((SIZE, SIZE), Image.Resampling.LANCZOS).save(output, format='PNG', optimize=True)
+        # Default zlib level: the same pixels as optimize=True in a third of the encoding time, about 1% larger.
+        self.image.resize((SIZE, SIZE), Image.Resampling.LANCZOS).save(output, format='PNG')
         return output.getvalue()
 
 
@@ -281,11 +282,22 @@ def media_cid(uri):
     return None
 
 
-def prepare(application, upload, *, https=False):
-    # Render both before uploading, so font errors never cause partial uploads.
-    cards = [(prefix, *card(application, debt)) for prefix, debt in [('sbt', False), ('debt', True)]]
+CARD_FIELDS = ('id', 'ipTitle', 'company', 'ceo')  # everything card() reads from an application
+
+
+def render(application):
+    """Both cards with the values they were drawn from. CPU only and no upload, so a caller can draw before it takes a lock."""
+    return {'fields': {key: application.get(key) for key in CARD_FIELDS},
+            'cards': [(prefix, *card(application, debt)) for prefix, debt in [('sbt', False), ('debt', True)]]}
+
+
+def prepare(application, upload, *, https=False, rendered=None):
+    # Render both before uploading, so font errors never cause partial uploads. Cards drawn earlier are used only if
+    # they were drawn from the values this application has now.
+    if not rendered or rendered['fields'] != {key: application.get(key) for key in CARD_FIELDS}:
+        rendered = render(application)
     result = {}
-    for prefix, png, metadata in cards:
+    for prefix, png, metadata in rendered['cards']:
         image = upload(png, f'{application["id"]}-{prefix}.png', 'image/png')
         if not media_cid('ipfs://' + str(image['cid'])):
             raise TokenMediaError('Invalid image CID')
