@@ -193,8 +193,20 @@ def authorize(native, action, app_id, payload, proof=None):
     raise WorkflowError('이 신청에 배정된 담당자 또는 차주만 접근할 수 있습니다.', 403)
 
 
+def prior_application(native, identity):
+    """The application an earlier request with the same request number created, if any."""
+    request_id, fingerprint, borrower = identity
+    prior = native.get_db().execute('SELECT * FROM loan_evaluations WHERE borrower=? AND requestId=?', (borrower, request_id)).fetchone()
+    if not prior:
+        return None
+    if prior['fingerprint'] != fingerprint:
+        raise WorkflowError('같은 요청번호로 신청 내용이나 파일을 변경할 수 없습니다.')
+    return native.find_application(prior['appId'])
+
+
 def begin_create(native, plaintext):
-    """Validate signed manifest and serialize creation before IPFS side effects."""
+    """Validate the signed manifest and replay an earlier request with the same number. Takes no lock, so the caller can
+    do its CPU work next; lock_create() then serializes creation before any IPFS side effect."""
     data = dict(request.form)
     try:
         proof = json.loads(data.pop('auth', '{}'))
@@ -209,15 +221,24 @@ def begin_create(native, plaintext):
         raise WorkflowError('사업자번호 10자리를 입력해 주세요.', 400)
     if not native.chain.MANAGER_ADDRESS:
         raise WorkflowError('통합 신청에는 v2 계약과 역할 설정이 필요합니다.', 503)
+    identity = (request_id, digest(data), wallet.lower())
+    prior = prior_application(native, identity)
+    return (prior, None) if prior else (None, identity)
+
+
+def lock_create(native, identity):
+    """Serialize creation before IPFS side effects. Holds the write lock until the caller commits, unless a request with
+    the same number created the application in the meantime: that application is returned with the lock released."""
     db = native.get_db()
     db.execute('BEGIN IMMEDIATE')
-    prior = db.execute('SELECT * FROM loan_evaluations WHERE borrower=? AND requestId=?', (wallet.lower(), request_id)).fetchone()
+    try:
+        prior = prior_application(native, identity)
+    except WorkflowError:
+        db.rollback()
+        raise
     if prior:
         db.rollback()
-        if prior['fingerprint'] != digest(data):
-            raise WorkflowError('같은 요청번호로 신청 내용이나 파일을 변경할 수 없습니다.')
-        return native.find_application(prior['appId']), None
-    return None, (request_id, digest(data), wallet.lower())
+    return prior
 
 
 def attach(db, record, encrypted, identity):

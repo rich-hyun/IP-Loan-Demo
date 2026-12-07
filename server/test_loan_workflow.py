@@ -151,6 +151,29 @@ class LoanWorkflowTests(unittest.TestCase):
             self.assertEqual(replay.json['debtMetadataUri'], created.json['debtMetadataUri'])
             self.assertEqual(upload.call_count, 5)
 
+    def test_token_cards_are_drawn_before_the_write_lock_and_again_if_the_drawn_id_was_taken(self):
+        from server import token_media
+        self.cfg.update(tokenMediaVersion=2, tokenMediaGateway=token_media.HTTPS_GATEWAY)
+        locked = []
+        real_card = token_media.card
+
+        def card(application, debt=False):
+            locked.append(native.get_db().in_transaction)
+            return real_card(application, debt)
+        with patch.object(token_media, 'card', card):
+            created = self.create()
+        self.assertEqual(201, created.status_code, created.get_data(as_text=True))
+        self.assertEqual([False, False], locked)
+        self.assertIn(created.json['id'], created.json['sbtName'])
+        # Another request stored the id picked ahead of the lock: the cards are drawn again for the id that is stored.
+        ids = iter(['LN-2026-7001', 'LN-2026-7002'])
+        with patch.object(native, 'generate_id', lambda conn, preferred=None: next(ids)), patch.object(token_media, 'card', card):
+            second = self.create(self.fields(request_id='workflow-request-67890'))
+        self.assertEqual((201, 'LN-2026-7002'), (second.status_code, second.json['id']))
+        self.assertIn('LN-2026-7002', second.json['sbtName'])
+        self.assertIn('LN-2026-7002', second.json['debtName'])
+        self.assertEqual([False, False, False, False, True, True], locked)
+
     def test_image_upload_failure_never_creates_application_or_provider_job(self):
         self.cfg.update(tokenMediaVersion=2, tokenMediaGateway='https://rwa-gw.mustree.kr/ipfs/')
         before = self.count('applications')

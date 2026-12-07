@@ -2,6 +2,7 @@
 import json
 import os
 import secrets
+import time
 from pathlib import Path
 from web3 import Web3
 from web3.exceptions import BadFunctionCallOutput, ContractLogicError, Web3RPCError
@@ -15,6 +16,8 @@ FIELDS = ["borrower", "docCid", "fileHash", "amount", "reportCid", "reportHash",
 STAGES = ["None", "Evaluating", "Eligible", "RuleRejected", "Approved", "Rejected", "Repaid"]
 ROLE_NAMES = {"BORROWER_ROLE": "borrower", "EVALUATOR_ROLE": "evaluator", "BANK_ROLE": "bank"}
 ADMIN_ROLE_ID = b"\x00" * 32  # OpenZeppelin DEFAULT_ADMIN_ROLE
+CLIENT_SECONDS = float(os.environ.get("IPLOAN_CHAIN_CLIENT_SECONDS", "60"))
+_clients = {}  # (RPC_URL, CHAIN_ID, MANAGER_ADDRESS) -> checked client; per process, shared by its threads
 
 class ChainError(Exception):
     pass
@@ -25,23 +28,49 @@ def address(value):
     return Web3.to_checksum_address(value)
 
 def _manager():
+    """The web3 client and Manager contract of the configured chain. Connecting, checking the chain ID and the contract
+    code and parsing the ABI cost several times the read that follows, so a checked client is kept for CLIENT_SECONDS.
+    Only the client is kept: roles, application state and token ownership are read from the chain every time."""
     if not MANAGER_ADDRESS:
         raise ChainError("온체인 계약 주소가 설정되지 않았습니다.")
     if not ARTIFACT.exists():
         raise ChainError("먼저 blockchain에서 npm run compile을 실행해 주세요.")
+    key = (RPC_URL, CHAIN_ID, MANAGER_ADDRESS)
+    client = _clients.get(key)
+    if client and client["expires"] > time.monotonic():
+        return client["w3"], client["manager"]
     try:
-        w3 = Web3(Web3.HTTPProvider(RPC_URL, request_kwargs={"timeout": 10}))
+        # web3 asks the node for its chain ID before every call; that one answer is reused for the life of the client.
+        w3 = Web3(Web3.HTTPProvider(RPC_URL, request_kwargs={"timeout": 10}, cache_allowed_requests=True,
+                                    cacheable_requests={"eth_chainId"}))
         if w3.eth.chain_id != CHAIN_ID:
             raise ChainError("RPC의 체인 ID가 서버 설정과 다릅니다.")
         target = address(MANAGER_ADDRESS)
         if not w3.eth.get_code(target):
             raise ChainError("설정한 주소에 계약이 없습니다.")
         abi = json.loads(ARTIFACT.read_text(encoding="utf-8"))["abi"]
-        return w3, w3.eth.contract(address=target, abi=abi)
+        manager = w3.eth.contract(address=target, abi=abi)
     except ChainError:
         raise
     except Exception as exc:
         raise ChainError("체인 RPC에 연결하지 못했습니다.") from exc
+    _clients[key] = {"expires": time.monotonic() + CLIENT_SECONDS, "w3": w3, "manager": manager, "constants": {}}
+    return w3, manager
+
+
+def _forget():
+    """After an unexpected RPC failure the next read connects and checks the chain again (RPC down, local chain restarted)."""
+    _clients.pop((RPC_URL, CHAIN_ID, MANAGER_ADDRESS), None)
+
+
+def _constant(manager, name):
+    """contractVersion, tokenMediaVersion and tokenMediaGateway are Solidity constants and accessSBT/debtNFT immutables
+    of the deployed Manager, so the kept client reads each once. Any other manager object is read every time."""
+    client = _clients.get((RPC_URL, CHAIN_ID, MANAGER_ADDRESS))
+    known = client["constants"] if client and client["manager"] is manager else {}
+    if name not in known:
+        known[name] = getattr(manager.functions, name)().call()
+    return known[name]
 
 
 def role_members(manager, role, block="latest"):
@@ -65,11 +94,11 @@ def config():
         return result
     w3, manager = _manager()
     try:
-        if manager.functions.contractVersion().call() != 2:
+        if _constant(manager, "contractVersion") != 2:
             raise ChainError("설정한 주소가 v2 Manager 계약이 아닙니다.")
         block = w3.eth.block_number
         try:
-            media_version = int(manager.functions.tokenMediaVersion().call())
+            media_version = int(_constant(manager, "tokenMediaVersion"))
         except (BadFunctionCallOutput, ContractLogicError):
             media_version = 0  # Existing deployed v2 contracts remain supported.
         except Web3RPCError as exc:
@@ -80,14 +109,15 @@ def config():
                 raise
         result.update(managerAddress=manager.address, abi=manager.abi, contractVersion=2,
                       tokenMediaVersion=media_version,
-                      accessSBTAddress=manager.functions.accessSBT().call(), debtNFTAddress=manager.functions.debtNFT().call(),
+                      accessSBTAddress=_constant(manager, "accessSBT"), debtNFTAddress=_constant(manager, "debtNFT"),
                       roleMembers={role: role_members(manager, role, block) for role in ["BORROWER_ROLE", "EVALUATOR_ROLE", "BANK_ROLE"]})
         if media_version >= 2:
-            result['tokenMediaGateway'] = manager.functions.tokenMediaGateway().call()
+            result['tokenMediaGateway'] = _constant(manager, "tokenMediaGateway")
         return result
     except ChainError:
         raise
     except Exception as exc:
+        _forget()
         raise ChainError("MVP 계약 설정을 조회하지 못했습니다.") from exc
 
 
@@ -141,6 +171,7 @@ def require_role(wallet, role):
     except ChainError:
         raise
     except Exception as exc:
+        _forget()
         raise ChainError("지갑 역할을 확인하지 못했습니다.") from exc
 
 def has_role(wallet, role):
@@ -148,6 +179,7 @@ def has_role(wallet, role):
     try:
         return manager.functions.hasRole(Web3.keccak(text=role), address(wallet)).call()
     except Exception as exc:
+        _forget()
         raise ChainError("지갑 역할을 확인하지 못했습니다.") from exc
 
 def roles(wallet):
@@ -162,6 +194,7 @@ def roles(wallet):
     except ChainError:
         raise
     except Exception as exc:
+        _forget()
         raise ChainError("지갑 역할을 확인하지 못했습니다.") from exc
 
 def snapshot(application):
@@ -197,12 +230,12 @@ def snapshot(application):
             if uri and manager.functions.metadata(token_id, debt).call(block_identifier=block) != uri:
                 raise ChainError("토큰 메타데이터 URI가 신청에 저장된 URI와 다릅니다.")
         if status == 1:
-            token_address = manager.functions.accessSBT().call(block_identifier=block)
+            token_address = _constant(manager, "accessSBT")
             owner = w3.eth.contract(address=token_address, abi=TOKEN_ABI).functions.ownerOf(token_id).call(block_identifier=block)
             if owner.lower() != evaluator.lower():
                 raise ChainError("평가 SBT 소유자가 다릅니다.")
         elif status in (4, 6):
-            token_address = manager.functions.debtNFT().call(block_identifier=block)
+            token_address = _constant(manager, "debtNFT")
             owner = w3.eth.contract(address=token_address, abi=TOKEN_ABI).functions.ownerOf(token_id).call(block_identifier=block)
             if owner.lower() != bank.lower():
                 raise ChainError("채권 NFT 소유자가 은행 주소와 다릅니다.")
@@ -214,4 +247,5 @@ def snapshot(application):
     except ChainError:
         raise
     except Exception as exc:
+        _forget()
         raise ChainError("체인 상태·토큰 소유권을 확인하지 못했습니다.") from exc
