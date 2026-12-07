@@ -19,6 +19,7 @@ Solidity 0.8.24, EVM Paris, optimizer 200, viaIR 설정을 사용한다.
 | 첫 은행·여신심사역 (생성자 등록) | 0xB3Ec5f2bbB80e90ec457165d13EF469893a54951 |
 
 차주·평가사·은행 주소는 관리자가 admin.html에서 MetaMask로 여러 개 추가·회수한다.
+서버에 관리자 비밀번호를 설정하면 MetaMask 없이 비밀번호로 한다(server/README.md).
 서버가 등록된 주소 중에서 신청 접수 시 평가사를, 평가가 70% 기준을 통과하면 은행·여신심사역을 배정한다.
 `IPLOAN_ASSIGNMENT_EVALUATOR`/`IPLOAN_ASSIGNMENT_BANK`를 지정하면 그 주소만, 비우면 임의 선택한다.
 차주 본인은 담당자가 될 수 없고 평가사는 같은 신청의 은행이 될 수 없다(서버·계약 모두 검사).

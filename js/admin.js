@@ -10,6 +10,14 @@ async function getJSON(url) {
   if (!response.ok) throw new Error(data.message || '서버 조회 실패');
   return data;
 }
+async function postJSON(url, body) {
+  const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.message || '서버 요청 실패');
+  return data;
+}
+// On when the API holds an admin password and signing key (server/admin_roles.py); otherwise the admin wallet signs.
+const passwordMode = () => Boolean(IPLoanChain.config()?.adminPassword);
 async function action(work) {
   if (deploying) return;
   deploying = true;
@@ -20,6 +28,11 @@ async function action(work) {
 async function refreshAdmin() {
   await IPLoanChain.init(ADMIN_API);
   const cfg = IPLoanChain.config();
+  if (passwordMode()) {
+    el('adminPasswordField').hidden = false;
+    el('walletPanel').hidden = true;
+    el('adminAuthHelp').textContent = '주소 추가·회수는 관리자 비밀번호로 하고, 거래는 서버의 관리자 지갑이 서명합니다.';
+  }
   if (!cfg?.enabled) return;
   el('roleMembers').textContent = allowedRoles.map(role => role + '\n' + (cfg.roleMembers[role] || []).join('\n')).join('\n\n');
 }
@@ -73,11 +86,21 @@ el('deployManager').onclick = () => action(async () => {
 });
 for (const [button, grant] of [['grantRole', true], ['revokeRole', false]]) {
   el(button).onclick = () => action(async () => {
-    const { manager } = await managerContext();
     const role = el('roleName').value;
     if (!allowedRoles.includes(role)) throw new Error('관리할 역할을 선택하세요.');
     const address = ethers.getAddress(el('roleAddress').value.trim());
     if (address === ethers.ZeroAddress) throw new Error('영주소는 등록할 수 없습니다.');
+    if (passwordMode()) {
+      const password = el('adminPassword').value;
+      if (!password) throw new Error('관리자 비밀번호를 입력하세요.');
+      if (!confirm(`${role}: ${address} 권한을 ${grant ? '추가' : '회수'}합니다.${grant ? '' : ' 진행 중인 담당 신청의 실행도 중단됩니다.'}`)) return;
+      result.textContent = '권한 변경 전송 중…';
+      const sent = await postJSON(`${ADMIN_API}/admin/roles`, { password, role, address, grant });
+      result.textContent = sent.status === 'unchanged' ? '이미 요청한 권한 상태입니다.' : `권한 변경 완료\n거래: ${sent.txHash}`;
+      await refreshAdmin();
+      return;
+    }
+    const { manager } = await managerContext();
     const roleId = ethers.id(role);
     if (await manager.hasRole(roleId, address) === grant) { result.textContent = '이미 요청한 권한 상태입니다.'; return; }
     if (!confirm(`${role}: ${address} 권한을 ${grant ? '추가' : '회수'}합니다. ${grant ? '' : '진행 중인 담당 신청의 실행도 중단됩니다. '}MetaMask에서 승인하세요.`)) return;

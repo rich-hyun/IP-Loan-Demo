@@ -7,7 +7,7 @@ const admin='0xB3Ec5f2bbB80e90ec457165d13EF469893a54951';
 const zero='0x0000000000000000000000000000000000000000';
 const storageKey=`iploan-deployment:v2:7601:${admin.toLowerCase()}`;
 async function boot(options={}) {
-  const state={deploys:0,grants:0,revokes:0,isAdmin:true,confirm:true,...options};
+  const state={deploys:0,grants:0,revokes:0,connects:0,posts:[],isAdmin:true,confirm:true,...options};
   const elements=new Map();
   function el(id) { if(!elements.has(id)) elements.set(id,{value:id==='adminBank'?admin:'0x1111111111111111111111111111111111111111',textContent:''});return elements.get(id); }
   el('roleName').value='EVALUATOR_ROLE';
@@ -17,13 +17,14 @@ async function boot(options={}) {
   const makeTx=async()=>({hash:'0xnew',wait:async()=>({status:1})});
   const grant=async()=>{state.grants++;return makeTx();};grant.staticCall=async()=>{};
   const revoke=async()=>{state.revokes++;return makeTx();};revoke.staticCall=async()=>{};
-  const cfg={chainId:7601,enabled:!!state.enabled,managerAddress:state.enabled?'0xmanager':null,abi:state.enabled?[]:undefined,roleMembers:{BORROWER_ROLE:[],EVALUATOR_ROLE:[],BANK_ROLE:[]}};
+  const cfg={chainId:7601,enabled:!!state.enabled,managerAddress:state.enabled?'0xmanager':null,abi:state.enabled?[]:undefined,roleMembers:{BORROWER_ROLE:[],EVALUATOR_ROLE:[],BANK_ROLE:[]},
+    ...(state.adminPassword?{adminPassword:true}:{})};
   const context=vm.createContext({location:{hostname:'127.0.0.1'},document:{getElementById:el},
-    IPLoanChain:{init:async()=>{},connect:async()=>({address:admin,provider,signer:{}}),config:()=>cfg,transactionOverrides:()=>({})},
+    IPLoanChain:{init:async()=>{},connect:async()=>{state.connects++;return{address:admin,provider,signer:{}};},config:()=>cfg,transactionOverrides:()=>({})},
     ethers:{ZeroAddress:zero,ZeroHash:'0xzero',id:x=>x,getAddress:x=>x,
       Contract:class {contractVersion=async()=>2;hasRole=async role=>role==='0xzero'?state.isAdmin:!!state.hasRole;grantRole=grant;revokeRole=revoke;},
       ContractFactory:class {getDeployTransaction=async()=>({data:'0xfeed'});deploy=async()=>{state.deploys++;return{deploymentTransaction:()=>({hash:'0xnew',wait:async()=>({status:1})}),getAddress:async()=> '0xmanager',accessSBT:async()=> '0xsbt',debtNFT:async()=> '0xnft'};}}},
-    fetch:async()=>state.noArtifact?{ok:false,json:async()=>({message:'404'})}:({ok:true,json:async()=>({abi:[{type:'function',name:'submitApplication',inputs:Array(5)},{type:'function',name:'confirmEvaluation',inputs:Array(state.oldAbi?4:5)}],bytecode:'0xfeed',compiler:{version:'0.8.24+commit.test',evmVersion:'paris'}})}),
+    fetch:async(url,init)=>init?.method==='POST'?(state.posts.push([url,JSON.parse(init.body)]),state.refuse?{ok:false,json:async()=>({message:state.refuse})}:{ok:true,json:async()=>(state.unchanged?{status:'unchanged'}:{status:'confirmed',txHash:'0xserver'})}):state.noArtifact?{ok:false,json:async()=>({message:'404'})}:({ok:true,json:async()=>({abi:[{type:'function',name:'submitApplication',inputs:Array(5)},{type:'function',name:'confirmEvaluation',inputs:Array(state.oldAbi?4:5)}],bytecode:'0xfeed',compiler:{version:'0.8.24+commit.test',evmVersion:'paris'}})}),
     localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},confirm:()=>state.confirm});
   vm.runInContext(source,context); await vm.runInContext('adminReady',context);
   return{state,el,storage,run:s=>vm.runInContext(s,context)};
@@ -55,4 +56,29 @@ test('artifact from an earlier contract signature is refused before deployment',
 });
 test('role management uses the API ABI where build artifacts are not published',async()=>{
   const h=await boot({enabled:true,noArtifact:true});await h.el('grantRole').onclick();assert.equal(h.state.grants,1);
+});
+test('with an admin password the server changes the role and no wallet is asked',async()=>{
+  const h=await boot({enabled:true,adminPassword:true});
+  assert.equal(h.el('adminPasswordField').hidden,false);assert.equal(h.el('walletPanel').hidden,true);
+  h.el('adminPassword').value='the admin password';h.el('roleName').value='BANK_ROLE';
+  await h.el('grantRole').onclick();await h.el('revokeRole').onclick();
+  const body={password:'the admin password',role:'BANK_ROLE',address:'0x1111111111111111111111111111111111111111'};
+  assert.deepEqual(h.state.posts,[['http://127.0.0.1:5001/api/admin/roles',{...body,grant:true}],['http://127.0.0.1:5001/api/admin/roles',{...body,grant:false}]]);
+  assert.match(h.el('adminResult').textContent,/권한 변경 완료\n거래: 0xserver/);
+  assert.deepEqual([h.state.connects,h.state.grants,h.state.revokes],[0,0,0]);
+});
+test('a missing password, a cancelled confirm or a server refusal is shown and changes nothing',async()=>{
+  const h=await boot({enabled:true,adminPassword:true});
+  h.el('adminPassword').value='';await h.el('grantRole').onclick();
+  assert.equal(h.state.posts.length,0);assert.match(h.el('adminResult').textContent,/비밀번호를 입력/);
+  h.el('adminPassword').value='guess';h.state.confirm=false;await h.el('grantRole').onclick();assert.equal(h.state.posts.length,0);
+  h.state.confirm=true;h.state.refuse='관리자 비밀번호가 맞지 않습니다.';await h.el('grantRole').onclick();
+  assert.equal(h.state.posts.length,1);assert.match(h.el('adminResult').textContent,/비밀번호가 맞지 않습니다/);
+  h.state.refuse=null;h.state.unchanged=true;await h.el('grantRole').onclick();assert.match(h.el('adminResult').textContent,/이미 요청한 권한 상태/);
+});
+test('without the server setting the password field stays hidden and the wallet signs',async()=>{
+  const h=await boot({enabled:true});
+  assert.notEqual(h.el('adminPasswordField').hidden,false);assert.notEqual(h.el('walletPanel').hidden,true);
+  await h.el('grantRole').onclick();
+  assert.deepEqual([h.state.posts.length,h.state.connects,h.state.grants],[0,1,1]);
 });
